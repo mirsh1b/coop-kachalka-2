@@ -3,7 +3,7 @@ import { ease } from './movement'
 
 export type Cue={
   anim:string; exercise:number; phase:number; lift:number; coop:number; stride:number
-  load:number; sync:number; link:number
+  load:number; sync:number; link:number; relay?:boolean
 }
 export const neutral=():Cue=>({anim:'idle',exercise:0,phase:0,lift:0,coop:-1,stride:0,load:1,sync:0,link:0})
 const zero = new Vector3()
@@ -50,7 +50,7 @@ export class Pose {
     const wave=Math.sin(stride), breath=Math.sin(time*2.7), bounce=Math.abs(wave)
     const effort=Math.sin(Math.PI*phase)**2
     const airborne=anim==='jump', landing=anim==='land', tired=anim==='tired'
-    const dance=anim==='dance', flex=anim==='flex', joy=anim==='victory'
+    const dance=anim==='dance', flex=anim==='flex', victory=anim==='victory', joy=anim==='joy'
     this.pitch=running?(sprint?.26:.15):tired?.27:landing?.4:.018*breath
     this.hip.set(dance?.11*Math.sin(time*7):0,
       .845+(moving?bounce*.065:breath*.009)+(airborne?.04:landing?-.18:dance?.05*Math.cos(time*14):joy?.14*Math.abs(Math.sin(time*7)):0),0)
@@ -74,7 +74,13 @@ export class Pose {
         hand.set(sign*(reach+.32),1.36-sign*.32,.23)
       } else if(landing) hand.set(sign*(reach+.15),.62,.38)
       else if(flex) hand.set(sign*(reach+.17),1.66+.03*breath,.13)
-      else if(joy) hand.set(sign*(reach+.29),1.89+.10*Math.sin(time*12),.04)
+      else if(joy){
+        const leap=Math.abs(Math.sin(time*7))
+        hand.set(sign*(reach+.035),1.31+leap*.48,.18)
+        foot.y+=.16*leap
+        foot.x+=sign*.073*leap
+        this.head=-.13*leap
+      } else if(victory) hand.set(sign*(reach+.29),1.89+.033*Math.sin(time*5),.04)
       else if(dance){
         hand.set(sign*(reach+.24),1.35+.44*sign*Math.cos(time*7),.2)
         foot.x*=1.6
@@ -186,4 +192,3 @@ export class Pose {
     }
   }
 }
-

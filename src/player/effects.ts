@@ -50,8 +50,10 @@ export class Field {
   private lastStep=0
   private lastLevel=0
   private levelAt=-3
+  private impactAt=-3
+  private wasLanding=false
   constructor(private scene:Scene){}
-  update(t:number,room:RoomState,p:PlayerState,pos:Vector3,gear:Outfit,active:boolean){
+  update(t:number,room:RoomState,p:PlayerState,pos:Vector3,gear:Outfit,active:boolean,anim=p.anim){
     if(this.lastLevel&&p.level>this.lastLevel)this.levelAt=t
     this.lastLevel=p.level
     const boosted=p.abilityUntil>room.now||p.boostedUntil>room.now
@@ -60,9 +62,16 @@ export class Field {
     const empowered=boosted||divine||synced
     const age=t-this.levelAt
     const level=age<1.38
-    const trail=gear.trail || (p.level>=80?'#63eaff':'')
-    const aura=gear.aura || (room.world.friendship>=25?'#ffcd52':p.level>=60?p.level>=90?'#ffcd52':'#6addff':'')
-    if(!active||(!empowered&&!level&&!trail&&!aura)){
+    const landing=anim==='land'
+    if(landing&&!this.wasLanding)this.impactAt=t
+    this.wasLanding=landing
+    const impact=(t-this.impactAt)/.39
+    const rep=p.lastRep>0?(room.now-p.lastRep)/610:2
+    const training=p.level>=10&&rep>=0&&rep<1
+    const running=anim==='sprint'
+    const trail=gear.trail || (p.level>=20?p.level>=80?'#63eaff':'#b17bff':'')
+    const aura=gear.aura || (room.world.friendship>=25||p.level>=90?'#ffcd52':p.level>=30?'#6addff':'')
+    if(!active||(!empowered&&!level&&!trail&&!aura&&!training&&!running&&impact>=1)){
       if(this.batch)this.batch.visible=false
       this.lastStep=0
       return
@@ -74,6 +83,27 @@ export class Field {
     const m=this.batch
     m.count=0
     const {x,y,z}=pos
+    if(impact>=0&&impact<1){
+      const large=p.level>=70
+      const count=large?18:8
+      const radius=.20+impact*(large?1.22:.58)
+      for(let j=0;j<count;j++){
+        const a=j*Math.PI*2/count
+        const r=(large?.158:.10)*(1-impact*.86)
+        spark(m,large?0xb7f7ff:0xf2deb5,x+Math.sin(a)*radius,y+.04+.09*Math.sin(impact*Math.PI),z+Math.cos(a)*radius,r,r*.49,a)
+      }
+    }
+    if(training||running){
+      const count=training?7:4
+      for(let j=0;j<count;j++){
+        const k=training?rep:(t*3+j*.25)%1
+        const a=2*Math.PI*j/count
+        const radius=(training?.43:.19)+k*.22
+        const r=(1-k)*.057
+        spark(m,training?0xffdc77:0xfad7b1,x+Math.cos(a)*radius,y+(training?.84+k*.72:.03+k*.19),
+          z+Math.sin(a)*radius,r,training?r*2.7:r,a)
+      }
+    }
     if(trail){
       if(this.trail.length===0)for(let i=0;i<13;i++)this.trail.push(pos.clone())
       const prev=this.trail[0]
@@ -94,14 +124,14 @@ export class Field {
     const spec=boosted?SPECS.find(s=>s.id===p.spec):undefined
     const color=divine?'#ffe375':spec?spec.color:synced?'#5dffce':aura
     if(color){
-      const count=empowered?26:14
+      const count=empowered?26:p.level>=80?22:p.level>=50?17:p.level>=40?12:8
       for(let j=0;j<count;j++){
         const k=(j*.618+t*(empowered?1.013:.51))%1
         const a=t*(spec?.id==='athlete'?5.2:1.75)+j*2.39
         const radius=.56+.12*Math.sin(a+2*k)+.1*(p.level/100)
-        const r=(.014+.046*Math.sin(Math.PI*k))*(empowered?1.27:.85)
-        const rise=spec?.id==='runner'?.29:spec?.id==='lucky'?1.97:1.67
-        spark(m,j%5===0?0xfff1de:color,x+Math.cos(a)*radius,y+.078+rise*k,z+Math.sin(a)*radius,r,
+        const r=(.014+.046*Math.sin(Math.PI*k))*(empowered?1.27:p.level>=80?1.1:p.level>=50?.93:.74)
+        const rise=spec?.id==='runner'?.29:spec?.id==='lucky'?1.97:!empowered&&p.level<40?.21:1.67
+        spark(m,j%5===0?0xfff1de:p.level>=80&&j%3===0?0x99bcff:color,x+Math.cos(a)*radius,y+.078+rise*k,z+Math.sin(a)*radius,r,
           spec?.id==='lifter'?r*5.5:spec?.id==='builder'?r*3:spec?.id==='coach'?r*1.35:r*1.93,a)
       }
     }
@@ -152,4 +182,3 @@ export class Link {
   }
   dispose(){release(this.batch);this.batch=undefined}
 }
-

@@ -50,21 +50,21 @@ export class Shapes {
   pop(){this.depth--}
   /** Convert a point in the current torso frame into actor space. */
   point(out:Vector3,x:number,y:number,z:number){return out.set(x,y,z).applyMatrix4(this.stack[this.depth])}
-  private draw(mesh:InstancedMesh,color:string|number,q=plain){
+  private draw(mesh:InstancedMesh,color:string|number|Color,q=plain){
     mat.compose(at,q,scale).premultiply(this.stack[this.depth])
     mesh.setMatrixAt(mesh.count,mat)
     mesh.setColorAt(mesh.count++,ink.set(color))
   }
-  ball(c:string|number,x:number,y:number,z:number,w:number,h=w,d=w){
+  ball(c:string|number|Color,x:number,y:number,z:number,w:number,h=w,d=w){
     at.set(x,y,z); scale.set(w,h,d); this.draw(this.balls,c)
   }
-  box(c:string|number,x:number,y:number,z:number,w:number,h:number,d:number){
+  box(c:string|number|Color,x:number,y:number,z:number,w:number,h:number,d:number){
     at.set(x,y,z); scale.set(w,h,d); this.draw(this.cubes,c)
   }
-  rod(c:string|number,x:number,y:number,z:number,r:number,h:number,rZ=r){
+  rod(c:string|number|Color,x:number,y:number,z:number,r:number,h:number,rZ=r){
     at.set(x,y,z); scale.set(r,h,rZ); this.draw(this.tubes,c)
   }
-  limb(c:string|number,a:Vector3,b:Vector3,r:number,t=.5,span=1,soft=false){
+  limb(c:string|number|Color,a:Vector3,b:Vector3,r:number,t=.5,span=1,soft=false){
     at.lerpVectors(a,b,t)
     axis.subVectors(b,a)
     const length=axis.length()
@@ -84,4 +84,3 @@ export class Shapes {
     this.root.clear()
   }
 }
-

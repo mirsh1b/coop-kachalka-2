@@ -15,13 +15,18 @@ export class Props {
   private twin?:Object3D
   private twinId=-1
   private starboard=false
+  pairCenter?:number
   constructor(private scene:Scene){}
   /** Only the guest moves to the second lane when two athletes use the same station. */
   place(position:Vector3,a:Anchor,c:Cue,slot:number,shared:boolean){
     const id=c.exercise
     const twin=slot===1 && shared
+    // Keep side-by-side singles out of the next machine and out of the
+    // portal lane. The rear-most row grows toward the inside of the room.
+    const spacing=a.x<=-5?2.16:-2.16
     const sign=slot===1?1:-1
     const handheld=id===1||id===2||id===3||id===15||c.lift>0
+    this.pairCenter=shared?a.x+(handheld||id===17||id===18?0:spacing*.5):undefined
     position.set(a.x,id===10?.14:0,a.z)
     this.starboard=false
     if(id===17||id===18){
@@ -33,7 +38,7 @@ export class Props {
       if(shared)position.x+=sign*.643
     }else if(twin){
       this.starboard=true
-      position.x+=a.x<-7?2.16:-2.16
+      position.x+=spacing
       if(id!==this.twinId){
         if(this.twin)disposeObject(this.twin)
         const model=new Form()
@@ -69,4 +74,3 @@ export class Props {
     if(this.twin)disposeObject(this.twin)
   }
 }
-

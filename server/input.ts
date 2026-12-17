@@ -42,10 +42,7 @@ export function validateDistance(room:RoomState, player:PlayerState, action:Game
   if (!point) return 'Здесь нет такого снаряда'
   const near = (p:PlayerState) => Math.hypot(point.x-p.pos.x,point.z-p.pos.z) <= point.radius+2.2
   if (!near(player)) return 'Подойди к снаряду поближе'
-  if (isAccept) {
-    if (!other || !near(other)) return 'Друг отошёл от снаряда'
-    takeSides(room)
-  }
+  if (isAccept && (!other || !near(other))) return 'Друг отошёл от снаряда'
 }
 
 export function takeSides(room:RoomState) {
@@ -57,7 +54,7 @@ export function takeSides(room:RoomState) {
   })
 }
 
-const animations = new Set(['idle','walk','run','sprint','jump','land','flex','dance','tired','victory'])
+const animations = new Set(['idle','walk','run','sprint','jump','land','flex','dance','joy','tired','victory'])
 export function movePlayer(room:RoomState, player:PlayerState, input:Motion & {zone:number}, elapsedMs:number): boolean {
   if (!input || input.zone!==player.zone || !input.pos ||
       !animations.has(input.anim) || !Number.isFinite(input.yaw)) return false

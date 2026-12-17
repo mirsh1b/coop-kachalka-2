@@ -3,8 +3,9 @@ import { PixelBudget } from './quality'
 import type { GameSettings } from '../../shared/types'
 import { show, ready, fail } from './veil'
 
-export function makeDisplay(canvas: HTMLCanvasElement) {
-  const renderer = new WebGLRenderer({canvas, antialias:true, alpha:false, powerPreference:'high-performance'})
+export function makeDisplay(canvas: HTMLCanvasElement, context: WebGL2RenderingContext) {
+  // Reuse the exact context negotiated at startup. The browser has already chosen the MSAA mode.
+  const renderer = new WebGLRenderer({canvas, context, alpha:false, powerPreference:'high-performance'})
   renderer.outputColorSpace = SRGBColorSpace
   renderer.shadowMap.type = PCFSoftShadowMap
   const camera = new PerspectiveCamera(52, 1, .055, 200)

@@ -98,4 +98,3 @@ test('Два игрока: вход по ссылке, редактор, син�
     expect(errors).toEqual([]);
   }finally{await second.close()}
 });
-

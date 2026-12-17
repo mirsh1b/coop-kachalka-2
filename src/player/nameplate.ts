@@ -68,4 +68,3 @@ export class Nameplate {
     this.badge.material.dispose()
   }
 }
-

@@ -170,4 +170,3 @@ export class GymScore {
   }
   reset(){this.final=false;this.team='';this.jumping=false;this.countdown=-1}
 }
-

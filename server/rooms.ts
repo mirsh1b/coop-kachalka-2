@@ -147,7 +147,8 @@ export function bindRooms(io:Server<ClientEvents,ServerEvents>,store:RoomStore, 
         if (!isGameAction(action)) return fail(badInput)
         const denied=validateDistance(room,player,action)
         if (denied) return fail(denied)
-        if (action.type==='accept' && room.coop?.kind==='push') takeSides(room)
+        if (action.type==='accept' && room.coop &&
+            (room.coop.objectId || room.coop.kind==='push' || room.coop.kind==='carry')) takeSides(room)
         const result=applyAction(room,id,action,now)
         if (!result.ok) return fail(result.message??'Действие недоступно')
         events=result.events

@@ -4,12 +4,13 @@ import { fail, show } from './core/veil'
 async function boot() {
   const view = document.querySelector<HTMLCanvasElement>('#game')!
   const ui = document.querySelector<HTMLElement>('#ui')!
-  if (!gameContext(view)) {
+  const context = gameContext(view)
+  if (!context) {
     throw new Error('Включите аппаратное ускорение и откройте игру в браузере с WebGL 2.')
   }
   show('Настраиваем тренажёры…')
   const { start } = await import('./core/game')
-  const close = start(view, ui)
+  const close = start(view, ui, context)
   if (import.meta.hot) import.meta.hot.dispose(close)
   window.addEventListener('pagehide', event => { if (!event.persisted) close() })
 }

@@ -43,7 +43,11 @@ export class PixelBudget {
     const {max, pixels, min} = presets[level]
     const display = Math.max(.5, Math.min(deviceRatio || 1, max))
     const budget = Math.sqrt(pixels / Math.max(1, width * height))
-    return Math.min(display, budget, Math.max(min, Math.min(display, budget) * this.factor))
+    const native=Math.min(display, budget)
+    // On a 4K monitor even the initial cap can be below the usual minimum ratio.
+    // Keep room for another 20% reduction under sustained GPU pressure there.
+    const floor=Math.min(min, native*.8)
+    return Math.max(floor, native*this.factor)
   }
 }
 

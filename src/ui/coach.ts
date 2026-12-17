@@ -60,4 +60,3 @@ export function invitation(room:RoomState,p:PlayerState,title:string|undefined){
     ${place?'<small>'+esc(place)+'</small>':''}<div class="row">
     ${mine?'':btn('do:accept','Принять','tick','gold',false,'Q')}${btn('do:cancel','Отмена','close')}</div></section>`;
 }
-

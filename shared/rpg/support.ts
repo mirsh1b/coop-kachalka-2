@@ -3,7 +3,7 @@ import type {GameAction,GameEvent,ActionResult} from './types'
 import {SPECS,gearById} from './content'
 import {ZONES} from './catalog'
 import {createPlayerProgress,createRoomProgress,roll} from './state'
-import {accepted,award,friend,near,notAllowed,other} from './reward'
+import {accepted,award,checkQuests,friend,near,notAllowed,other} from './reward'
 import {updatePower} from './formulas'
 
 /** Prestige is an explicit two-person vote; disconnect and room reset clear the vote at the server. */
@@ -70,6 +70,9 @@ export function support(room:RoomState,p:PlayerState,action:GameAction,now:numbe
     for(const player of room.players)award(player,w,grant,12,events)
     friend(w,3,events)
     events.push({type:'coop',message:'Страховка • бонус к следующему подходу',money:grant})
+    // The spotter may never touch the machine themselves. Grant their achievement here,
+    // not on the next unrelated training session.
+    for(const player of room.players)checkQuests(player,w,events)
   }else if(action.type==='boost'){
     if(w.friendship<18)return notAllowed('Нужен уровень дружбы 18')
     if(p.energy<20)return notAllowed('Нужно 20 энергии')

@@ -14,7 +14,7 @@ export interface Stage {
   animate: ((t:number)=>void)[]
 }
 
-export function lettering(parent:T.Group,text:string,x:number,y:number,z:number,width:number,height:number,shade:Tint=gold,bg:Tint=ink,yaw=0) {
+export function lettering(parent:T.Group,text:string,x:number,y:number,z:number,width:number,height:number,shade:Tint=gold,bg:Tint=ink,yaw=0,depth=0) {
   if(typeof document==='undefined') return
   const cv=document.createElement('canvas')
   cv.width=512;cv.height=Math.max(64,Math.round(512*height/width))
@@ -30,7 +30,19 @@ export function lettering(parent:T.Group,text:string,x:number,y:number,z:number,
   const texture=new T.CanvasTexture(cv)
   texture.colorSpace=T.SRGBColorSpace
   texture.anisotropy=4
-  const panel=new T.Mesh(new T.PlaneGeometry(width,height),new T.MeshBasicMaterial({map:texture}))
+  texture.addEventListener('dispose',()=>{cv.width=0;cv.height=0})
+  // A sign fixed over a counter must also be legible from the other aisle.
+  // Both faces share one canvas and one draw, unlike a mirrored DoubleSide label.
+  const g=depth?new T.BufferGeometry():new T.PlaneGeometry(width,height)
+  if(depth) {
+    const w=width*.5,h=height*.5,d=depth*.5
+    g.setAttribute('position',new T.Float32BufferAttribute([
+       -w,h,d,w,h,d,-w,-h,d,w,-h,d, w,h,-d,-w,h,-d,w,-h,-d,-w,-h,-d
+    ],3))
+    g.setAttribute('uv',new T.Float32BufferAttribute([0,1,1,1,0,0,1,0, 0,1,1,1,0,0,1,0],2))
+    g.setIndex([0,2,1,2,3,1,4,6,5,6,7,5])
+  }
+  const panel=new T.Mesh(g,new T.MeshBasicMaterial({map:texture}))
   panel.position.set(x,y,z); panel.rotation.y=yaw
   parent.add(panel)
 }
@@ -49,6 +61,52 @@ function fan(s:Stage,x:number,y:number,z:number) {
   s.animate.push(t=>mesh.rotation.z=t*1.55)
   s.structure.ring(x,y,z+.174,.578,.045,0x596573)
   for(const a of [-.64,.64])s.structure.box(x,y,z+.184,.025,1.09,.025,graphite,0,0,a)
+}
+
+/** Screen-printed wall graphics made from the same shapes as real equipment.
+ * They are part of the one static batch, not extra billboards. */
+function print(m:Form,day:boolean) {
+  const bg=day?0x196588:0x9f372f, glow=day?0x309db3:0xdc6548
+  m.box(0,0,0,2.638,1.914,.037,0xdfbb8e)
+  m.box(0,.01,.024,2.53,1.814,.022,bg)
+  m.cyl(0,.019,.042,.78,.014,glow,undefined,24,0,PI/2)
+  for(const d of [-1,1]){
+    for(let i=0;i<4;i++)m.box(d*(.846+.06*i),-.547+.112*i,.042,.45,.041,.008,0xf5c873)
+  }
+  if(day){
+    // A weightlifter at full extension.
+    m.box(0,-.116,.061,.551,.447,.022,white)
+    m.cyl(0,.328,.061,.195,.027,white,undefined,12,0,PI/2)
+    m.box(0,.604,.061,1.769,.062,.025,ink)
+    for(const d of [-1,1]){
+      m.box(d*.274,-.487,.061,.146,.514,.021,white,0,0,d*.535)
+      m.box(d*.46,-.736,.062,.248,.085,.023,ink)
+      m.box(d*.36,.191,.062,.134,.427,.022,white,0,0,-d*.76)
+      m.box(d*.543,.473,.062,.133,.361,.024,white,0,0,-d*.19)
+      m.box(d*.724,.609,.078,.147,.45,.019,ink)
+      m.box(d*.85,.609,.078,.079,.297,.019,gold)
+    }
+  }else{
+    m.ring(0,.328,.073,.336,.068,white,0,0,18)
+    m.cyl(0,-.169,.087,.552,.027,ink,undefined,16,0,PI/2)
+    m.cyl(0,-.167,.106,.477,.018,white,undefined,16,0,PI/2)
+    m.box(.013,-.156,.117,.137,.597,.019,bg,0,0,-.539)
+    for(const d of [-1,1])m.box(.081*d,-.16+.183*d,.117,.299,.11,.015,bg)
+  }
+}
+
+function radiator(m:Form) {
+  for(const h of [.333,.955]){
+    m.rod([-1.449,h,0],[1.449,h,0],.053,0x94898b)
+    m.cyl(-1.381,h,0,.081,.078,0x545365,undefined,8,PI/2)
+  }
+  for(let i=0;i<13;i++){
+    const x=(i-6)*.18
+    m.box(x,.639,0,.151,.736,.161,0xd3c5ac)
+    m.box(x,.639,.081,.082,.632,.033,0xada7a1)
+  }
+  m.cyl(1.335,1.034,0,.039,.19,chrome)
+  m.cyl(1.335,1.152,0,.086,.055,red)
 }
 
 export function basement(s:Stage) {
@@ -90,6 +148,33 @@ export function basement(s:Stage) {
     },yaw)
   }
   for(const x of [-10.1,10.1]) fan(s,x,3.4,-11.802)
+  for(const side of [-1,1]){
+    m.at(side*5.887,0,-11.652,b=>radiator(b))
+    m.at(-11.723,2.428,side*1.777,b=>print(b,side===-1),PI/2)
+    m.at(side*10.057,1.961,-11.767,b=>print(b,side===1),0,.579)
+    // The paint is a little scarred around the radiator brackets.
+    for(let i=0;i<20;i++){
+      const x=side*(4.401+i*.155),y=1.38+((i*73)%17)*.079
+      f.box(x,y,-11.983,.048+(i%3)*.039,.021,.011,i%3?0x854633:0xc57954,0,0,(i%7)*.123-.38)
+    }
+  }
+  // Old chalkboard next to the racks: score strokes and rings, no tiny UI text.
+  f.at(11.733,2.498,0,b=>{
+    b.box(0,0,0,4.118,2.224,.063,0xa96d45)
+    b.box(0,0,.046,3.961,2.068,.042,0x1b4548)
+    b.box(0,.623,.074,3.624,.024,.016,0x9eb7af)
+    b.box(0,-.979,.098,4.036,.057,.137,0x8c5333)
+    b.box(-1.118,-.934,.103,.273,.036,.041,white)
+    for(let j=0;j<4;j++){
+      const h=.373-j*.351
+      b.box(-1.217,h,.072,1-j*.133,.081,.029,0xd2dace)
+      for(let k=0;k<8-j;k++)b.box(-.345+k*.247,h,.074,.053,.224,.029,j===0?gold:0xafd6cf,0,0,-.14)
+      if(j<3)b.box(.154,h,.088,.944,.044,.023,0xd2dace,0,0,.196)
+    }
+    for(const x of [-1.606,1.606])b.box(x,.826,.072,.46,.046,.023,gold)
+  },-PI/2)
+  lettering(decor,'РЕКОРДЫ ПОДВАЛА',11.653,3.326,0,2.213,.341,white,0x1b4548,-PI/2)
+
   for(const z of [-8,-2,5.9]) {
     f.box(0,5.998,z,24.16,.413,.321,0x362b3b)
     for(const x of [-6.6,0,6.6]){

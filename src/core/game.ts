@@ -14,8 +14,8 @@ type Overlay = ReturnType<typeof createUI>
 const rival: Appearance = {skin:'#975036', hair:'#27172c', shirt:'#24cabc', shoes:'#f1e4ff', style:2, face:1, accessory:1}
 
 /** The network is the sole source of gameplay state. Menu actors only exist until a room is entered. */
-export function start(canvas: HTMLCanvasElement, root: HTMLElement) {
-  const view = makeDisplay(canvas)
+export function start(canvas: HTMLCanvasElement, root: HTMLElement, context: WebGL2RenderingContext) {
+  const view = makeDisplay(canvas,context)
   const { camera } = view
   const demo:RoomState = {code:'', players:[], world:createRoomProgress(), coop:null, tick:0, now:0, started:false}
   let selfId = '', room:RoomState|null = null
@@ -31,6 +31,20 @@ export function start(canvas: HTMLCanvasElement, root: HTMLElement) {
   let first = true, fromLoss = false
   let elapsed=0, previous=0, frameId=0
   let latestHUD=0
+  // A lost canvas leaves the socket alive. Keep the HUD and physical controls
+  // inactive until the first complete frame from the restored context.
+  const inputGate=new AbortController()
+  canvas.addEventListener('webglcontextlost',()=>{
+    fromLoss=true
+    root.inert=canvas.inert=true
+  },{signal:inputGate.signal})
+  window.addEventListener('keydown',event=>{
+    if(!fromLoss || event.ctrlKey || event.altKey || event.metaKey) return
+    // Do not swallow reload, browser shortcuts, or keyboard access to the retry control.
+    if(event.code.startsWith('Key') || (event.code==='Space' && event.target!==document.getElementById('reload'))) {
+      event.stopPropagation()
+    }
+  },{capture:true,signal:inputGate.signal})
   const net = new Network({
     reset() { players?.reset() },
     state(next,id) {
@@ -91,7 +105,7 @@ export function start(canvas: HTMLCanvasElement, root: HTMLElement) {
       scene.clear()
       scene = new Scene()
       view.purge()
-      world=createWorld(scene,zone,layout(zone))
+      world=createWorld(scene,zone,layout(zone),room)
       world.settings(settings)
       activeZone=zone
     }
@@ -142,6 +156,7 @@ export function start(canvas: HTMLCanvasElement, root: HTMLElement) {
       if (first || changed || fromLoss) {
         ready()
         first=false
+        root.inert=canvas.inert=false
         fromLoss=false
       }
     } catch (error) {
@@ -154,6 +169,8 @@ export function start(canvas: HTMLCanvasElement, root: HTMLElement) {
   function close() {
     if (closed) return
     closed=true
+    inputGate.abort()
+    root.inert=canvas.inert=false
     cancelAnimationFrame(frameId)
     net.destroy()
     clearActors()

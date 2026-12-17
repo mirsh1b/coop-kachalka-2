@@ -46,4 +46,3 @@ export const logo = `<h1 class="logo" aria-label="Качалка богов">
 <use href="#oo" x="64"/><path d="M129 0h56v17h-36v57h-20z"/>
 <use href="#oo" x="191"/><path d="M256 0h49l9 9v20l-7 7 9 9v19l-10 10h-50zm19 15v14h20V15zm0 29v15h21V44z"/>
 </g></svg></h1>`;
-

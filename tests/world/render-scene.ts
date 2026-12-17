@@ -5,8 +5,9 @@ import {makeLift} from '../../src/world/lift'
 import {disposeObject} from '../../src/world/art'
 import {layout} from '../../shared/world/layout'
 import {createRoomProgress} from '../../shared/rpg'
+import type {RoomState} from '../../shared/types'
 
-interface Frame {zone?:number;level?:number;start?:number}
+interface Frame {zone?:number;level?:number;start?:number;phase?:'countdown'|'divine'|'won'|'carry'|'push'}
 const canvas=document.createElement('canvas')
 const context=gameContext(canvas)
 if(!context)throw new Error('Включите WebGL 2')
@@ -17,7 +18,7 @@ renderer.shadowMap.enabled=true
 renderer.shadowMap.type=T.PCFSoftShadowMap
 const scene=new T.Scene()
 const camera=new T.PerspectiveCamera(54,16/9,.05,160)
-function snapshot({zone=1,level=1,start}:Frame) {
+function snapshot({zone=1,level=1,start,phase}:Frame) {
   let world:ReturnType<typeof createWorld>|undefined
   if(start){
     const hemi=new T.HemisphereLight(0xfffafa,0x9092a3,1.98)
@@ -33,11 +34,24 @@ function snapshot({zone=1,level=1,start}:Frame) {
     }
     camera.position.set(0,0,6.34);camera.lookAt(0,0,0)
   }else{
-    world=createWorld(scene,zone,layout(zone))
-    const progress=createRoomProgress()
-    progress.gymLevel=level
-    world.update(1,2.15,{world:progress,players:[],coop:null,code:'QA',tick:0,now:0,started:false})
-    camera.position.set(-2.39,3.29,8.49);camera.lookAt(0,1.44,-2)
+    const state:RoomState={world:createRoomProgress(),players:[],coop:null,code:'QA',tick:0,now:0,started:false}
+    state.world.gymLevel=level
+    world=createWorld(scene,zone,layout(zone),state)
+    if(phase){
+      const moving=phase==='carry'||phase==='push'
+      state.coop={
+        zone,kind:moving?phase:'earth',phase:moving?'active':phase,objectId:moving?0:60,hostId:'a',
+        startsAt:10,expiresAt:31000,progress:moving?.45:phase==='countdown'?0:phase==='divine'?.65:1,
+        target:5,sync:4,reps:{a:4,b:4},lastRep:{a:20,b:20},contestId:moving?phase==='carry'?4:5:0,
+        scores:[],origins:{}
+      }
+      if(moving){camera.position.set(-2.2,3,-4.7);camera.lookAt(0,1.08,1.2)}
+      else {camera.position.set(-.33,.95,8.35);camera.lookAt(0,2.033,-2)}
+    }else{
+      camera.position.set(-2.39,3.29,8.49)
+      camera.lookAt(0,1.44,-2)
+    }
+    world.update(1,2.15,state)
   }
   renderer.render(scene,camera)
   const image=renderer.domElement.toDataURL('image/png').split(',')[1]
@@ -54,4 +68,3 @@ function snapshot({zone=1,level=1,start}:Frame) {
 }
 
 Object.assign(window,{worldShot:snapshot})
-

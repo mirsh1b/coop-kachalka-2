@@ -3,8 +3,8 @@
  * Walking, shopping and reading time are estimates. All unlocks come from actions, never clocks.
  */
 import type {GameAction,GameEvent,PlayerState,RoomState,Specialization} from '../../shared/types'
-import {layout} from '../../shared/world/layout'
-import {validateDistance} from '../../server/input'
+import {layout,stage} from '../../shared/world/layout'
+import {validateDistance,takeSides,movePlayer} from '../../server/input'
 import {applyAction,createPlayerProgress,createRoomProgress,tick,preview,teamPower,price,updatePower,
   EXERCISES,GEAR,TALENTS,ZONES,LIFTABLES,QUESTS,ACHIEVEMENTS,gymCost,liftPower,catchUp} from '../../shared/rpg'
 
@@ -30,6 +30,8 @@ export interface SimulationOptions {
   separateEverySet?:number
   collectAll?:boolean
   noUpgrades?:boolean
+  /** Optional, simulation-only JSON observation: never expose a mutable game state to a probe. */
+  checkpoint?:(stage:'beforeGate'|'afterGate'|'postgame',zone:number,state:string)=>void
 }
 export function simulate(mode:Profile,seed=2761,options:SimulationOptions={}) {
   const room=makePair(),w=room.world, [a,b]=room.players, tuning=profiles[mode]
@@ -67,6 +69,8 @@ export function simulate(mode:Profile,seed=2761,options:SimulationOptions={}) {
   const go=(p:PlayerState,action:GameAction)=>{
     const distanceError=validateDistance(room,p,action)
     if(distanceError)throw Error('Geometry rejected '+JSON.stringify(action)+': '+distanceError)
+    // Match rooms.ts: both have approached the anchor; accept places them on the shared stage.
+    if(action.type==='accept'&&room.coop&&(room.coop.objectId||room.coop.kind==='push'||room.coop.kind==='carry'))takeSides(room)
     const out=applyAction(room,p.id,action,room.now)
     if(!out.ok)throw Error(mode+' / zone '+p.zone+' / '+JSON.stringify(action)+' @ '+minutes()+': '+out.message)
     actions++
@@ -80,7 +84,10 @@ export function simulate(mode:Profile,seed=2761,options:SimulationOptions={}) {
     go(a,action);advance(1750);go(b,{type:'accept'});advance(3150)
     const c=room.coop!
     for(let i=0;i<80&&room.coop&&c.phase!=='won';i++){
-      if(c.kind==='carry'||c.kind==='push')for(const p of room.players)p.pos.z=Math.min(4,-2+1.5*(i+1))
+      if(c.kind==='carry'||c.kind==='push')for(const p of room.players){
+        const z=Math.min(stage.endZ,p.pos.z+1.5)
+        if(!movePlayer(room,p,{zone:p.zone,pos:{...p.pos,z},anim:'walk',yaw:p.yaw},300))throw Error('Movement rejected')
+      }
       go(a,{type:'rep'})
       if(!room.coop||c.phase as string==='won')break
       advance(120)
@@ -203,8 +210,10 @@ export function simulate(mode:Profile,seed=2761,options:SimulationOptions={}) {
     }
     if(z.id===5){pair({type:'contest',contestId:6});milestone('champion')}
     if(z.id===12&&!w.mars){pair({type:'invite',objectId:59});milestone('mars')}
+    options.checkpoint?.('beforeGate',z.id,JSON.stringify(room))
     pair({type:'invite',objectId:z.challenge})
     byZone.push(minutes())
+    options.checkpoint?.('afterGate',z.id,JSON.stringify(room))
   }
   const campaignMinutes=minutes()
   if(options.collectAll){
@@ -248,6 +257,7 @@ export function simulate(mode:Profile,seed=2761,options:SimulationOptions={}) {
   }
   const reps=room.players.reduce((n,p)=>n+p.totals.reps,0)
   if(!w.won||w.completed.length!==12||!w.divineSync)throw Error('No victory')
+  options.checkpoint?.('postgame',12,JSON.stringify(room))
   return {profile:mode,seed,minutes:campaignMinutes,byZone,features,actions,reps,energyWaitSec:Math.round(energyWait/1000),
     skipped,catchUpReps,maxCatchUp,splitReps,
     extraMinutes:Math.round((minutes()-campaignMinutes)*100)/100,

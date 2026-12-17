@@ -1,14 +1,14 @@
 import { describe, it, expect } from 'vitest'
 import { Vector3 } from 'three'
 import { EXERCISES, LIFTABLES, HOME, ZONES, createRoomProgress, createPlayerProgress } from '../shared/rpg'
-import { layout } from '../shared/world/layout'
+import { layout, scenery } from '../shared/world/layout'
 import { nearest,slide } from '../src/player/movement'
 import { validateDistance, defaultLook, position } from '../server/input'
 import type { Anchor, GameAction, RoomState } from '../shared/types'
 
 /** Grid flood on the actual colliders, followed by the same nearest-prompt and server gates players use.
  * Verifying catalog length alone would miss scenery with no usable interaction point. */
-function prompts(anchors:Anchor[],slot:number) {
+function prompts(anchors:Anchor[],slot:number,colliders:Parameters<typeof slide>[1]) {
   const spawn=position(slot)
   const steps=4,width=11*2*steps+1
   const p=new Vector3()
@@ -22,7 +22,7 @@ function prompts(anchors:Anchor[],slot:number) {
     const a=i%width,b=Math.floor(i/width)
     const x=a/steps-11,z=b/steps-11
     p.set(x,0,z)
-    slide(p,anchors)
+    slide(p,colliders)
     if(Math.abs(p.x-x)+Math.abs(p.z-z)>1e-6) continue
     const near=nearest(p,anchors)
     if(near && !found.has(near)) found.set(near,p.clone())
@@ -57,6 +57,7 @@ describe('World, controller and server share one set of interaction points',()=>
   for(const z of [...ZONES,HOME]){
     it('can walk to all prompts from either spawn • zone '+z.id,()=>{
       const anchors=layout(z.id)
+      const colliders=[...anchors,...scenery(z.id)]
       const room:RoomState={
         code:'ROUTES',players:[0,1].map(i=>({
           ...createPlayerProgress(), id:String(i), name:'Атлет '+i, pos:position(i), zone:z.id,
@@ -68,7 +69,7 @@ describe('World, controller and server share one set of interaction points',()=>
       room.world.gymLevel=10
       expect(anchors.filter(a=>a.kind==='exercise').map(a=>Number(a.id))).toEqual(z.exercises)
       for(const slot of [0,1]){
-        const found=prompts(anchors,slot)
+        const found=prompts(anchors,slot,colliders)
         expect(anchors.filter(p=>!found.has(p)).map(p=>p.label)).toEqual([])
         for(const [a,pos] of found){
           const act=command(a)

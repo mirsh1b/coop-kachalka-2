@@ -81,6 +81,35 @@ describe('real HTTP + Socket.IO over loopback, disposable saves',()=>{
     expect((await fetch(url+'/'+ta.code+'.ggsave')).status).toBe(404)
   })
 
+  it('reserves the second seat exactly once under a simultaneous join and isolates the other room',async()=>{
+    const [host,b,c]=await Promise.all([client(),client(),client()])
+    const {ticket}=accept(await enter(host,{op:'create',name:'Хозяин'}))
+    const rivals=[b,c]
+    const results=await Promise.all(rivals.map(peer=>enter(peer,{op:'join',code:ticket.code,name:'Алекс'})))
+    expect(results.filter(result=>result.ok)).toHaveLength(1)
+    const winner=results.findIndex(result=>result.ok)
+    const guest=accept(results[winner]).ticket
+    const other=rivals[1-winner]
+    const foreign=accept(await enter(other,{op:'create',name:'Алекс'}))
+    expect(foreign.ticket.code).not.toBe(ticket.code)
+    const leaked:string[]=[]
+    other.onAny(event=>{if (['snapshot','patch','events','pose'].includes(event)) leaked.push(event)})
+    await command(host,1,{op:'ready',value:true})
+    await command(rivals[winner],1,{op:'ready',value:true})
+    expect((await command(host,2,{op:'action',action:{type:'train',exerciseId:1}})).ok).toBe(true)
+    const observed=new Promise<string>(resolve=>rivals[winner].once('pose',p=>resolve(p.anim)))
+    host.emit('move',{pos:{x:-1,y:0,z:4},zone:1,yaw:0,anim:'joy'})
+    expect(await observed).toBe('joy')
+    await other.timeout(1000).emitWithAck('pingTime')
+    expect(leaked).toEqual([])
+    const store=new RoomStore(saveDir)
+    const room=store.load(ticket.code)!.room
+    expect(room.players.map(p=>p.id)).toEqual([ticket.id,guest.id])
+    expect(room.world.teamReps).toBe(1)
+    expect(store.load(foreign.ticket.code)!.room).toEqual(foreign.room)
+    expect((await enter(await client(),{op:'resume',code:ticket.code,token:foreign.ticket.token})).ok).toBe(false)
+  })
+
   it('validates reps and energy, synchronizes partners, persists rewards once even across restart',async()=>{
     const [a,b]=await Promise.all([client(),client()])
     const ta=accept(await enter(a,{op:'create',name:'Аня'})).ticket

@@ -98,7 +98,9 @@ export class Movement {
       slide(this.pos,anchors)
     }
     const pace = Math.hypot(this.velocity.x,this.velocity.z)
+    // Once idle has been announced to the peer the next heartbeat must carry
+    // precisely the same location, even when a menu opened while braking.
+    if(magnitude===0&&pace<.15)this.velocity.x=this.velocity.z=0
     this.anim=this.pos.y>0?'jump':this.land>0?'land':this.gesture || (pace<.15?'idle':pace<2?'walk':sprint?'sprint':'run')
   }
 }
-

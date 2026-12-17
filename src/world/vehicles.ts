@@ -91,10 +91,28 @@ export function car(m:Form,id:number) {
   const roof=truck?2.151:van?1.98:id===25?1.773:sport?1.128:1.482
   const cab=(frontCab+rearCab)*.5, cabWidth=frontCab-rearCab
   const mid=(hood+roof)*.5
-  m.box(cab,mid,0,cabWidth,roof-hood,side*1.816,bodyColor)
-  m.box(cab,roof,0,cabWidth+.066,.102,side*1.807,bodyColor)
-  m.box(frontCab+.024,mid,0,.057,roof-hood-.116,side*1.684,glass)
-  m.box(rearCab-.01,mid,0,.041,roof-hood-.112,side*1.5,glass)
+  // The compact hatch, sedan, coupe, SUV and pickup need different silhouettes
+  // even when an athlete is viewed straight from the side in a co-op lift.
+  const windshield=truck?.099:van?.301:sport?.591:ute?.311:id===25?.338:id===22?.333:.489
+  const rear=truck||van?0:ute?.089:sport?.467:id===25?.147:id===22?.158:.439
+  const cap=cab+(rear-windshield)*.5
+  const height=roof-hood
+  m.slope(cab,mid,0,cabWidth,height,side*1.816,bodyColor,rear,windshield)
+  m.box(cap,roof,0,cabWidth-rear-windshield+.108,.102,side*1.846,bodyColor)
+  const frontAngle=Math.atan2(windshield,height)
+  const backAngle=-Math.atan2(rear,height)
+  m.box(frontCab-windshield*.5+.019,mid,0,.057,Math.hypot(height,windshield)-.093,side*1.684,glass,0,0,frontAngle)
+  m.box(rearCab+rear*.5-.014,mid,0,.044,Math.hypot(height,rear)-.099,side*1.534,glass,0,0,backAngle)
+  m.box(frontCab-windshield*.5+.043,mid,side*.457,.036,Math.hypot(height,windshield)-.114,.049,reflection,0,0,frontAngle)
+  for(const d of [-1,1]){
+    m.box(front+.066,h+.262+d*.06,0,.028,.022,.562,chrome)
+    m.box(-front-.042,h+.262,d*.643,.051,.041,.217,0xff9631)
+    if(id===25) {
+      m.box(cap,roof+.119,d*.632,cabWidth-rear-windshield-.098,.056,.073,graphite)
+      for(const x of [rearCab+.394,frontCab-.586])m.box(x,roof+.068,d*.632,.121,.137,.076,chrome)
+    }
+  }
+  m.box(-front-.044,h+.274,0,.031,.13,.429,white)
   if(truck) {
     m.box(-.565,1.493,0,length-1.19,1.815,side*2.013,white)
     for(let j=0;j<12;j++)m.box(-front+.095+j*.429,1.49,0,.045,1.776,side*2.04,chrome)
@@ -115,8 +133,11 @@ export function car(m:Form,id:number) {
     for(let j=0;j<count;j++){
       const x=rearCab+cabWidth*(.5+j)/count
       if(van&&j<2)continue
-      m.box(x,mid,i*side*.915,cabWidth/count-.092,roof-hood-.115,.039,glass)
-      m.box(x,mid+(roof-hood)*.282,i*(side*.915+.023),cabWidth/count-.154,.031,.011,reflection)
+      const left=j===0?rear:0,right=j===count-1?windshield:0
+      const w=cabWidth/count-.092
+      m.slope(x,mid,i*side*.915,w,height-.115,.039,glass,left,right)
+      const glint=w-(left+right)*.812-.068
+      if(glint>.05)m.box(x+(left-right)*.406,mid+(height-.115)*.282,i*(side*.915+.023),glint,.031,.011,reflection)
       m.box(x-.127,hood-.089,i*side,.184,.044,.024,chrome)
     }
     m.box(frontCab-.139,hood+.068,i*(side+.056),.188,.113,.208,bodyColor)

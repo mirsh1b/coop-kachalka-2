@@ -20,13 +20,15 @@ function altar(s:Stage,divine:boolean,station=false) {
   }
   for(let i=0;i<24;i++) {
     const a=TAU*i/24
+    // A circular railing used to cut through the square walkable corners.
+    const railing=station&&Math.max(Math.abs(Math.cos(a)),Math.abs(Math.sin(a)))>.96
     f.at(0,0,0,b=>{
       b.box(0,-.015,13.787,.082,.043,4.27,edge)
       b.box(0,-.013,8.678,.039,.037,5.931,edge)
       b.box(0,.029,10.839,.434,.071,.434,edge,PI/4)
       b.box(0,.019,15.058,.923,.041,.923,edge,PI/4)
       b.box(0,.036,15.058,.676,.059,.676,base,PI/4)
-      if(station){
+      if(railing){
         b.box(0,.253,12.631,2.65,.529,.813,0x283951)
         b.box(0,.579,12.649,2.392,.137,.508,chrome)
       }
@@ -34,7 +36,7 @@ function altar(s:Stage,divine:boolean,station=false) {
     l.at(0,0,0,b=>{
       for(const d of [-1,1]) {
         b.box(d*.695,.017,13.737,.082,.037,1.574,runes,d*.224)
-        if(station)b.box(d*.607,.277,12.215,.693,.163,.047,runes)
+        if(railing)b.box(d*.607,.277,12.215,.693,.163,.047,runes)
       }
     },a)
   }
@@ -54,17 +56,18 @@ export function olympus(s:Stage) {
   altar(s,false)
   for(let i=0;i<12;i++){
     const a=TAU*(i+.5)/12
+    const radius=i%3===1?18.61:13.679
     m.at(0,0,0,b=>{
-      b.at(0,0,-13.679,k=>column(k,i===0||i===11?8.148:7.123,0xffe6bd,gold))
-      b.cyl(0,-1.092,-13.678,1.078,2.177,0x997d75,1.894,8)
+      b.at(0,0,-radius,k=>column(k,i===0||i===11?8.148:7.123,0xffe6bd,gold))
+      b.cyl(0,-1.092,-radius,1.078,2.177,0x997d75,1.894,8)
     },a)
-    l.at(0,0,0,b=>b.ring(0,1.394,-13.682,.718,.044,0xffde62,PI/2),a)
+    l.at(0,0,0,b=>b.ring(0,1.394,-radius,.718,.044,0xffde62,PI/2),a)
   }
   f.box(0,8.178,-13.205,9.608,.606,2.164,0xf5ddb7)
   for(const d of [-1,1]){
     f.box(d*2.351,9.219,-13.18,5.027,.34,2.136,gold,0,0,-d*.327)
-    m.at(d*7.348,0,-11.489,b=>statue(b),-d*.289,1.394)
-    m.at(d*12.438,0,1.559,b=>statue(b),-d*1.319,1.039)
+    m.at(d*7.348,0,-13.283,b=>statue(b),-d*.289,1.394)
+    m.at(d*12.938,0,1.559,b=>statue(b),-d*1.319,1.039)
   }
   for(let i=0;i<19;i++){
     const a=TAU*i/19
@@ -153,13 +156,16 @@ export function cosmos(s:Stage,divine:boolean) {
     ribbons(s)
     for(let i=0;i<10;i++){
       const a=TAU*(i+.5)/10
-      const x=Math.sin(a)*13.835,z=Math.cos(a)*13.835
+      // Preserve the camera arm's ±11.55 m envelope at the diagonal approaches.
+      const radius=Math.abs(Math.cos(a))>.55&&Math.abs(Math.sin(a))>.65?16.375:13.835
+      const x=Math.sin(a)*radius,z=Math.cos(a)*radius
+      if(radius>16)m.cyl(x,-.436,z,1.008,.872,0x562b59,1.61,8)
       m.at(x,0,z,b=>column(b,5.622,0x524471,0xe9a547),a)
       l.cyl(x,6.87,z,.358,2.372,0xffb147,.016,8)
       m.cyl(x,6.212,z,.683,1.292,gold,.456,8)
       l.ring(x,5.013,z,.741,.066,0xffdf8d,PI/2)
     }
-    for(const d of [-1,1])m.at(d*8.344,0,-10.397,b=>statue(b),-d*.436,1.545)
+    for(const d of [-1,1])m.at(d*8.344,0,-12.978,b=>statue(b),-d*.436,1.545)
     for(let i=0;i<3;i++){
       const hoop=new Form()
       hoop.ring(0,0,0,8.156+i*.627,.083,i===1?0xfff0ad:gold,0,0,72)
@@ -173,7 +179,10 @@ export function cosmos(s:Stage,divine:boolean) {
       decor.add(gate)
       s.animate.push(t=>gate.rotation.z=t*(i===1?.121:-.062))
     }
-    lettering(decor,'ЗАЛ БОГОВ',0,8.756,-18.518,7.838,1.348,0xffedb5,0x493066)
+    // Frame the entry from inside the room; leave the central victory camera clear.
+    m.box(0,6.148,13.114,9.483,1.535,.399,0xb8773d)
+    for(const d of [-1,1])m.box(d*4.246,5.362,13.114,.516,.857,.74,gold)
+    lettering(decor,'ЗАЛ БОГОВ',0,6.148,12.899,9.197,1.309,0xffedb5,0x493066,PI)
   } else {
     for(let i=0;i<8;i++){
       const a=TAU*(i+.5)/8
@@ -203,4 +212,3 @@ export function cosmos(s:Stage,divine:boolean) {
     lettering(decor,'ОРБИТА • 11',0,5.844,-13.441,5.937,1.071,0x9affff,ink)
   }
 }
-

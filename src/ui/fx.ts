@@ -73,4 +73,3 @@ export class Rewards{
     for(const pool of [this.labels,this.drops])for(const entry of pool)entry.animation?.cancel();
   }
 }
-

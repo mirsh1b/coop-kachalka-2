@@ -1,4 +1,4 @@
-import { Vector3 } from 'three'
+import { Color, Vector3 } from 'three'
 import type { Appearance, EquipmentSlot } from '../../shared/types'
 import { Shapes } from './shapes'
 import { Pose, joint, type Cue } from './pose'
@@ -11,8 +11,9 @@ export type Outfit=Partial<Record<EquipmentSlot,string>>&{
 export const novice:Build={arms:0,legs:0,chest:0,back:0,mass:0}
 const dark='#1b1b32', white='#fff7e2', trim='#ffd647'
 const elbow=new Vector3(),knee=new Vector3()
+const plasma=new Color(.34,2.4,4.2),solar=new Color(4.5,2.12,.35)
 
-function face(g:Shapes,look:Appearance,t:number,effort:boolean,hat?:string,hatStyle?:Outfit['hatStyle']){
+function face(g:Shapes,look:Appearance,t:number,effort:boolean,level:number,hat?:string,hatStyle?:Outfit['hatStyle']){
   const {skin,hair,style,face,accessory,shirt}=look
   g.ball(skin,0,.03,0,.198,.221,.186)
   g.ball(skin,0,-.076,.034,.165,.135,.159)
@@ -22,7 +23,8 @@ function face(g:Shapes,look:Appearance,t:number,effort:boolean,hat?:string,hatSt
     g.push(s*.073,.016,.166,0,s*.27)
     if(!blink){
       g.ball(white,0,0,.009,.038,.049,.015)
-      g.ball(dark,-s*.005,0,.022,.021,.033,.011)
+      g.ball(level<60?dark:level<90?plasma:solar,-s*.005,0,.022,.021,.033,.011)
+      if(level>=60)g.ball(dark,-s*.004,0,.032,.009,.017,.005)
       g.ball('#ffffff',-.009,.014,.033,.007)
     }else g.box(dark,0,.004,.012,.057,.007,.01)
     g.push(0,.082,.009,0,0,s*(effort||face===1?.4:face===2?-.16:.115))
@@ -132,7 +134,7 @@ export class Avatar {
   private growth={...novice}
   private initial=true
 
-  draw(dt:number,time:number,cue:Cue,look:Appearance,build:Build=novice,gear:Outfit={}){
+  draw(dt:number,time:number,cue:Cue,look:Appearance,build:Build=novice,gear:Outfit={},level=0){
     const g=this.shapes,p=this.pose
     const l=this.initial?1:ease(5,dt), size=this.growth
     size.arms+=(build.arms-size.arms)*l
@@ -165,6 +167,16 @@ export class Avatar {
     for(let i=0;i<2;i++){
       const s=i?1:-1
       g.point(p.shoulders[i],s*reach,.511,0)
+      if(level>=100){
+        // Ascended form: layered gold epaulettes and luminous inset gems.
+        // Ride the shoulder frame rather than scaling the collision capsule.
+        g.push(s*reach,.511+bicep*.91,0,0,0,-s*.21)
+        g.ball(0x875238,0,0,0,bicep*1.14,bicep*.46,bicep*1.14)
+        g.ball(trim,0,bicep*.23,0,bicep*1.145,bicep*.44,bicep*1.15)
+        g.ball(solar,0,bicep*.56,0,bicep*.69,bicep*.22,bicep*.68)
+        g.ball(plasma,0,bicep*.72,0,bicep*.32,bicep*.15,bicep*.32)
+        g.pop()
+      }
       g.point(p.hips[i],s*stance,0,0)
       g.ball(top,s*torso*.404,.428,depth*(.274+.197*chest),torso*.55,.107+chest*.012,depth*.684)
       g.push(s*torso*.684,.508,0,0,0,-s*.16)
@@ -181,7 +193,7 @@ export class Avatar {
     g.box(white,0,.468,depth*(1.008+.159*chest),.072,.083,.012)
     g.box(trim,0,.473,depth*(1.008+.159*chest)+.007,.042,.054,.008)
     g.push(0,.789,.002,p.head,.085*Math.sin(time*.95),-.045*Math.cos(time*1.72))
-    face(g,look,time,exerting,gear.head,gear.hatStyle)
+    face(g,look,time,exerting,level,gear.head,gear.hatStyle)
     g.pop(); g.pop()
     for(let i=0;i<2;i++){
       const s=i?1:-1, hip=p.hips[i],foot=p.feet[i],arm=p.shoulders[i],palm=p.hands[i]
@@ -218,6 +230,13 @@ export class Avatar {
       g.ball(gear.gloves||skin,0,0,0,fist,fist*1.16,fist*1.02)
       g.ball(gear.gloves||skin,-s*fist*.72,.013,.024,fist*.59)
       for(let j=0;j<3;j++)g.ball(gear.gloves||skin,-s*fist*.28,(j-1)*fist*.43,fist*.61,fist*.579,fist*.276,fist*.512)
+      if(cue.relay&&s>0){
+        g.push(0,.086,.016,.32)
+        g.rod('#ff6866',0,0,0,.033,.405)
+        g.rod(trim,0,.179,0,.034,.048)
+        g.rod(white,0,.131,0,.034,.046)
+        g.pop()
+      }
       if((cue.exercise>0&&cue.exercise<=3)||cue.exercise===14||cue.exercise===15) handWeight(g,cue.exercise,cue.load)
       g.pop()
     }
@@ -274,4 +293,3 @@ export class Avatar {
   }
   dispose(){this.shapes.dispose()}
 }
-

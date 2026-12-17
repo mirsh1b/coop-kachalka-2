@@ -31,6 +31,7 @@ const endpoint=new Promise<string>((resolve,reject)=>{
 async function until(check:()=>boolean,label:string,ms=12000){
   const limit=Date.now()+ms
   while(!check()){
+    assert.deepEqual(errors,[])
     assert.ok(Date.now()<limit,'Timeout: '+label)
     await sleep(45)
   }
@@ -50,13 +51,21 @@ try{
   const executablePath=process.env.CHROMIUM_PATH
   browser=await chromium.launch({
     executablePath,ignoreDefaultArgs:executablePath?['--disable-dev-shm-usage']:undefined,
-    args:executablePath?['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']:undefined
+    args:executablePath?['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader',
+      '--disable-accelerated-2d-canvas','--disable-gpu-rasterization']:undefined
   })
-  const context=await browser.newContext({viewport:{width:1176,height:676}})
+  const context=await browser.newContext({
+    viewport:{width:1176,height:676},
+    // Keep the software renderer's GPU process under its container memory budget.
+    deviceScaleFactor:executablePath?.65:1,
+  })
   await context.addInitScript(seedBrowser,f.tickets[0])
-  await context.addInitScript(()=>localStorage.setItem('gog.ui.settings',JSON.stringify({quality:'low'})))
+  await context.addInitScript(()=>{
+    if(location.protocol==='http:')localStorage.setItem('gog.ui.settings',JSON.stringify({quality:'low'}))
+  })
   page=await context.newPage()
   page.setDefaultTimeout(14000)
+  page.on('crash',()=>errors.push('Chromium terminated the game tab'))
   page.on('pageerror',err=>errors.push(err.message))
   page.on('console',msg=>{if(msg.type()==='error')errors.push(msg.text())})
   await page.goto(url)
@@ -89,6 +98,10 @@ try{
   await until(()=>poses.at(-1)?.anim==='flex','flex')
   await k.press('g')
   await until(()=>poses.at(-1)?.anim==='dance','dance')
+  await k.press('g')
+  await until(()=>poses.at(-1)?.anim==='joy','joy')
+  await k.press('g')
+  await until(()=>poses.at(-1)?.anim==='victory','victory')
   console.log('PASS peer saw',Array.from(new Set(poses.map(p=>p.anim))).join(', '),'max Y',Math.max(...poses.map(p=>p.pos.y)).toFixed(2))
   await k.press('e')
   await page.waitForSelector('[data-do="repeat"]')
@@ -154,11 +167,29 @@ try{
   await sleep(500)
   await k.up('w')
   assert.deepEqual(poses.at(-1)!.pos,last)
+  await page.click('[data-do="panel:look"]')
+  const field=page.locator('input[data-color="shirt"]')
+  const original=await field.inputValue()
+  const changed=original==='#f12968'?'#9bff16':'#f12968'
+  const acknowledged=()=>patches.some(d=>d.players?.some(p=>p.id===f.tickets[0].id&&p.look?.shirt===changed))
+  await field.fill(changed)
+  await sleep(545)
+  await capture(page,'editor-in-game')
+  assert.ok(!acknowledged(),'Local appearance draft leaked to the server')
+  assert.deepEqual(poses.at(-1)!.pos,last)
+  await k.press('Escape')
+  await page.click('[data-do="panel:look"]')
+  assert.equal(await field.inputValue(),original,'Cancel must restore the original shirt')
+  await field.fill(changed)
+  await page.click('[data-do="saveLook"]')
+  await until(acknowledged,'appearance confirmation')
+  assert.deepEqual(poses.at(-1)!.pos,last)
+  console.log('PASS editor draft, cancel, save, peer confirmation, no movement')
   assert.deepEqual(errors,[])
   console.log('PASS right-drag, zoom input, camera-relative motion, modal lock, no console errors')
 }catch(error){
   if(page)await capture(page,'controls-failure').catch(()=>undefined)
-  console.error('Last positions:',poses.slice(-3).map(p=>p.pos),errors)
+  console.error('Last positions:',poses.slice(-3).map(p=>[p.pos,p.anim]),errors)
   throw error
 }finally{
   partner?.disconnect()
@@ -170,4 +201,3 @@ try{
   }
   f.cleanup()
 }
-

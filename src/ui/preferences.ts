@@ -43,4 +43,3 @@ export function readLook(raw:string,fallback=defaultLook):Appearance {
     style:option('style',4),face:option('face',2),accessory:option('accessory',3)
   };
 }
-

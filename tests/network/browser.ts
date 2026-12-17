@@ -6,6 +6,7 @@
 import { strict as assert } from 'node:assert'
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
 import type { Socket as Transport } from 'node:net'
+import { createServer, request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { build } from 'esbuild'
@@ -128,8 +129,47 @@ async function clients() {
   await Promise.all([online(a),online(b)])
   assert.equal(await b.evaluate(()=>window.qa.self),second)
   assert.equal(await b.evaluate(()=>window.qa.room!.players[1].name),'Юля')
+  // A same-origin reverse proxy that supports ordinary HTTP but refuses upgrades.
+  // Neither browser should need manual transport selection to get the pair online.
+  let blocked=0,polling=0
+  const proxy=createServer((req,res)=>{
+    if (req.url?.includes('transport=polling')) polling++
+    const upstream=request({host:'127.0.0.1',port,path:req.url,method:req.method,headers:req.headers},reply=>{
+      res.writeHead(reply.statusCode??502,reply.headers)
+      reply.pipe(res)
+    })
+    upstream.on('error',()=>res.destroy())
+    res.on('close',()=>upstream.destroy())
+    req.pipe(upstream)
+  })
+  proxy.on('upgrade',(_req,stream)=>{
+    blocked++
+    stream.end('HTTP/1.1 426 Upgrade Required\\r\\nConnection: close\\r\\nContent-Length: 0\\r\\n\\r\\n')
+  })
+  try {
+    await new Promise<void>((resolve,reject)=>{
+      proxy.once('error',reject)
+      proxy.listen(0,'127.0.0.1',()=>resolve())
+    })
+    const addr=proxy.address()
+    assert.ok(addr && typeof addr==='object')
+    await c.goto('http://127.0.0.1:'+addr.port)
+    await c.evaluate(()=>window.qa.net.create('Лена'))
+    await c.waitForFunction(()=>!!window.qa.room)
+    await b.goto(await c.evaluate(()=>window.qa.net.inviteURL))
+    await b.evaluate(()=>window.qa.net.join(window.qa.net.inviteCode,'Глеб'))
+    await Promise.all([online(b),online(c)])
+    await Promise.all([b,c].map(p=>p.evaluate(()=>window.qa.net.ready())))
+    await Promise.all([b,c].map(p=>p.waitForFunction(()=>window.qa.room?.started)))
+    await c.evaluate(()=>window.qa.net.action({type:'train',exerciseId:1}))
+    await b.waitForFunction(()=>window.qa.room?.world.teamReps===1)
+    assert.ok(blocked>=2 && polling>=2)
+  } finally {
+    proxy.close()
+    proxy.closeAllConnections()
+  }
   assert.deepEqual(errors,[])
-  console.log('PASS: independent browser contexts, invite, rejection, readiness, pose, travel, F5 recovery, fresh tab/menu, transport loss, server restart, leave + resume')
+  console.log('PASS: independent browser contexts, invite, rejection, readiness, pose, travel, F5 recovery, fresh tab/menu, transport loss, server restart, leave + resume, HTTP fallback on blocked WebSocket')
 }
 try { await clients() }
 finally {

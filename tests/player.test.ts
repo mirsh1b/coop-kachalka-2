@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { Scene, Vector3, type InstancedMesh } from 'three'
+import { PerspectiveCamera, Scene, Vector3, type InstancedMesh } from 'three'
 import { Field, Link } from '../src/player/effects'
 import { createPlayerProgress, createRoomProgress } from '../shared/rpg'
 import type { PlayerState, RoomState } from '../shared/types'
 import { Avatar, novice } from '../src/player/avatar'
-import { boom } from '../src/player/camera'
+import { boom, Orbit } from '../src/player/camera'
+import { layout, scenery } from '../shared/world/layout'
+import { Contact } from '../src/player/contact'
+import { Companion } from '../src/player/companion'
+import { Props } from '../src/player/props'
 import type { Controls } from '../src/player/controls'
 import { Movement, nearest, slide } from '../src/player/movement'
 import { joint, neutral } from '../src/player/pose'
@@ -41,6 +45,20 @@ describe('player movement and camera',()=>{
       expect(motor.pos.z).toBeCloseTo(prev.z)
     }
   })
+  it('does not send a drifting idle position after the last input',()=>{
+    for(const hz of [18,60,144]){
+      const keys=mockInput()
+      const motor=new Movement()
+      Object.assign(keys,{z:1,yaw:.91})
+      for(let i=0;i<12;i++)motor.update(1/hz,keys,[],false,1)
+      Object.assign(keys,{z:0})
+      for(let i=0;i<hz&&motor.anim!=='idle';i++)motor.update(1/hz,keys,[],false,1)
+      expect(motor.anim).toBe('idle')
+      const parked=motor.pos.clone()
+      for(let i=0;i<hz;i++)motor.update(1/hz,keys,[],false,1)
+      expect(motor.pos.equals(parked)).toBe(true)
+    }
+  })
   it('advances inward-facing partners to the rail end with W regardless of camera',()=>{
     for(const slot of [0,1]){
       const motor=new Movement()
@@ -66,6 +84,18 @@ describe('player movement and camera',()=>{
     expect(p.toArray()).toEqual([11,0,-11])
     expect(nearest(p,anchors)).toBeNull()
   })
+  it('separates decorative collision from interaction targets',()=>{
+    for(const zone of [3,9]){
+      const collision=scenery(zone)
+      expect(collision.length).toBeGreaterThan(0)
+      for(const fixture of collision){
+        const body=new Vector3(fixture.x,0,fixture.z)
+        slide(body,[fixture])
+        expect(Math.hypot(body.x-fixture.x,body.z-fixture.z)).toBeGreaterThanOrEqual(fixture.radius+.339)
+        expect(nearest(body,layout(zone))).not.toBe(fixture)
+      }
+    }
+  })
   it('keeps camera inside the walls while passing the four corners',()=>{
     const camera=new Vector3()
     for(const x of [-11,11])for(const z of [-11,11])for(let i=0;i<36;i++){
@@ -75,6 +105,109 @@ describe('player movement and camera',()=>{
       expect(Math.abs(camera.z)).toBeLessThan(11.56)
       expect(camera.distanceTo(target)).toBeGreaterThan(1.65)
     }
+  })
+})
+
+describe('presentation lifecycle',()=>{
+  it('fades contact shadows on takeoff, suppresses the soles and frees geometry',()=>{
+    const scene=new Scene()
+    const shade=new Contact(scene)
+    const actor=new Avatar()
+    actor.draw(1,.4,neutral(),look,novice)
+    shade.update(actor)
+    const mesh=scene.children[0] as InstancedMesh
+    const base=Array.isArray(mesh.material)?mesh.material[0]:mesh.material
+    const grounded=base.opacity
+    expect(mesh.count).toBe(3)
+    expect(base.depthWrite).toBe(false)
+    expect(grounded).toBeGreaterThan(.2)
+    actor.root.position.y=1
+    shade.update(actor)
+    expect(base.opacity).toBeLessThan(grounded*.4)
+    expect(mesh.count).toBe(1)
+    expect(mesh.position.y).toBeLessThan(.03)
+    actor.root.visible=false
+    shade.update(actor)
+    expect(mesh.visible).toBe(false)
+    actor.dispose()
+    shade.dispose()
+    expect(scene.children).toHaveLength(0)
+  })
+  it('keeps the active athlete inside the camera at every station, including the second lane',()=>{
+    const seen=new Set<number>()
+    const props=new Props(new Scene())
+    const body=new Vector3()
+    const keys=mockInput()
+    Object.assign(keys,{pitch:.4,zoom:5})
+    for(let zone=0;zone<=12;zone++){
+      const anchors=layout(zone)
+      for(const fixture of anchors){
+        if(fixture.kind!=='exercise'&&fixture.kind!=='lift')continue
+        const camera=new PerspectiveCamera(52,16/9,.055,200)
+        for(const actor of [0,1]){
+          const cue=neutral()
+          if(fixture.kind==='exercise'){
+            cue.exercise=Number(fixture.id)
+            seen.add(cue.exercise)
+          }else cue.lift=Number(fixture.id)
+          props.place(body,fixture,cue,actor,actor===1)
+          const orbit=new Orbit(camera)
+          orbit.follow(.02,keys,body,zone/12,anchors,false,fixture,0,false,0,undefined,false,0,props.pairCenter)
+          camera.updateMatrixWorld()
+          const target=body.clone()
+          target.y+=[4,7,17].includes(cue.exercise)?.45:.94
+          const center=target.project(camera)
+          if(camera.position.distanceTo(body)<2||Math.abs(center.x)>.83||Math.abs(center.y)>.68||!Number.isFinite(center.z)){
+            throw new Error('Station camera '+[zone,fixture.kind,fixture.id,actor,camera.position.distanceTo(body),center.x,center.y].join('/'))
+          }
+        }
+      }
+    }
+    props.dispose()
+    expect(seen.size).toBe(18)
+  })
+  it('shows both athletes above the progress bar throughout the final lift',()=>{
+    const camera=new PerspectiveCamera(52,16/9,.055,200)
+    const keys=mockInput()
+    const orbit=new Orbit(camera)
+    for(let i=0;i<=24;i++){
+      const progress=i/24
+      for(let j=0;j<12;j++)orbit.follow(1/60,keys,new Vector3(-1.2,0,-2),1,layout(12),true,undefined,60,false,0,undefined,false,progress)
+      camera.updateMatrixWorld()
+      for(const x of [-1.2,1.2]){
+        const feet=new Vector3(x,0,-2).project(camera)
+        expect(feet.y).toBeGreaterThan(-.41)
+        expect(Math.abs(feet.x)).toBeLessThan(.5)
+      }
+      const top=new Vector3(0,5.45+progress*1.25,-4.04).project(camera)
+      expect(top.y).toBeLessThan(.98)
+    }
+  })
+  it('renders all twelve companions with one reusable rig and no leftover geometry',()=>{
+    const scene=new Scene()
+    const pet=new Companion(scene)
+    const p={...createPlayerProgress()} as PlayerState
+    const base=new Vector3(1,0,1)
+    for(let n=1;n<=12;n++){
+      p.pet='pet'+n
+      p.pets[p.pet]=1e6
+      for(let i=0;i<5;i++){
+        base.x+=.04
+        pet.update(.05,i/5,p,base,1,-1,[],false)
+        expect(scene.children.length).toBe(1)
+        const model=scene.children[0]
+        expect(model.visible).toBe(true)
+        for(const child of model.children){
+          const mesh=child as InstancedMesh
+          expect(mesh.count).toBeLessThanOrEqual(mesh.instanceMatrix.count)
+          expect(mesh.instanceMatrix.array.every(Number.isFinite)).toBe(true)
+        }
+      }
+    }
+    pet.update(.1,2,p,base,1,-1,[],true)
+    expect(scene.children[0].visible).toBe(false)
+    pet.dispose()
+    expect(scene.children).toHaveLength(0)
   })
 })
 
@@ -164,4 +297,3 @@ describe('jointed procedural avatar',()=>{
     expect(actor.root.children).toHaveLength(0)
   })
 })
-

@@ -25,6 +25,8 @@ const styles:Record<number,Style>={
   12:{shell:0x422a68,trim:0xc78337,light:0xffdd78,variant:'temple'}
 }
 
+export function serviceStyle(zone:number){return styles[zone]??street}
+
 function paw(b:Form,y:number,z:number,size:number,color:Tint) {
   b.at(0,y,z,t=>{
     t.cyl(0,0,0,.137,.029,color,undefined,10,0,PI/2)
@@ -136,7 +138,7 @@ function portal(m:Form,g:Form,v:Style) {
 }
 
 export function tailoredStation(m:Form,g:Form,a:Anchor,zone:number) {
-  const v=styles[zone]??street
+  const v=serviceStyle(zone)
   if(v.variant==='street') {
     if(a.kind==='pet')paw(g,.843,.443,.629,white)
     return false
@@ -158,4 +160,3 @@ export function tailoredStation(m:Form,g:Form,a:Anchor,zone:number) {
     default:return false
   }
 }
-

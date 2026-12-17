@@ -19,7 +19,7 @@ export class Controls {
   zoom = 5.25
   jump = false
   gesture = ''
-  private joy=false
+  private emote=0
   get x(){ return this.stickX + +this.down('KeyD') - +this.down('KeyA') }
   get z(){ return this.stickZ + +this.down('KeyW') - +this.down('KeyS') }
   get sprint(){ return this.down('ShiftLeft') || this.down('ShiftRight') }
@@ -54,12 +54,13 @@ export class Controls {
       if(e.code==='Space') this.jump=true
       if(e.code==='KeyF') this.gesture='flex'
       if(e.code==='KeyG'){
-        this.gesture=this.joy?'victory':'dance'
-        this.joy=!this.joy
+        this.gesture=['dance','joy','victory'][this.emote]
+        this.emote=(this.emote+1)%3
       }
     },options)
     window.addEventListener('keyup', e=>this.keys.delete(e.code),options)
     window.addEventListener('blur', this.clear, options)
+    canvas.addEventListener('webglcontextlost',this.clear,options)
     window.addEventListener('focusin', e=>{if(typing(e.target)) this.clear()}, options)
     document.addEventListener('visibilitychange', this.clear, options)
     canvas.addEventListener('contextmenu', e=>e.preventDefault(),options)
@@ -89,4 +90,3 @@ export class Controls {
   }
   dispose(){this.clear();this.listener.abort()}
 }
-

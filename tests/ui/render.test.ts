@@ -3,6 +3,10 @@ import {initialFilters,NAV,renderPage,command,summary} from '../../src/ui/panels
 import {esc,n,meter} from '../../src/ui/kit';
 import {createPlayerProgress,createRoomProgress,isGameAction} from '../../shared/rpg';
 import type {RoomState} from '../../shared/types';
+import {Activity} from '../../src/ui/active';
+import {objective, rendezvous} from '../../src/ui/coach';
+import {layout} from '../../shared/world/layout';
+import {zoneById,CONTESTS} from '../../shared/rpg';
 import {applyRoomFixture} from '../game/fixture';
 
 function room():RoomState{
@@ -24,6 +28,40 @@ describe('Русский интерфейс',()=>{
     expect(meter(NaN)).toContain('width:0%');
     expect(meter(3)).toContain('width:100%');
   });
+  it('ведёт от первого тренажёра к общей точке, не выдавая следующие залы',()=>{
+    const r=room(),p=r.players[0];
+    const kit=layout(1).find(a=>a.kind==='exercise')!;
+    const goal=layout(1).find(a=>a.kind==='coop')!;
+    expect(objective(r,p,null)).toContain('слева');
+    expect(objective(r,p,kit)).toContain('ЛКМ');
+    expect(objective(r,p,kit)).not.toContain(zoneById(2).name);
+    r.world.teamReps=90;
+    expect(rendezvous(r,p,kit,zoneById(1).goal)).toContain('в центре');
+    expect(rendezvous(r,p,goal,zoneById(1).goal)).toContain('Q');
+    r.players[1].online=false;
+    expect(rendezvous(r,p,goal,zoneById(1).goal)).toContain('напарника');
+  });
+  it('различает шесть состязаний, движения и итоги на панели',()=>{
+    const r=room(),me=r.players[0];
+    const active=new Activity(()=>{},()=>{},()=>({room:r,me,near:null,blocked:false}));
+    for(const c of CONTESTS){
+      r.coop={
+        phase:'active',kind:c.id===4?'carry':c.id===5?'push':'contest',contestId:c.id,
+        objectId:0,hostId:me.id,zone:5,startsAt:r.now-2000,expiresAt:r.now+23000,
+        progress:.5,target:12,sync:3,reps:{a:4,b:4},lastRep:{a:r.now,b:r.now},
+        origins:{},scores:[350,90,420,150],bestAttempts:[130,115,105],handoffs:4
+      };
+      active.sync(r,me);
+      const html=active.html(r,me,null);
+      expect(html).toContain(c.name);
+      expect(html).toContain('2. Ваша пара');
+      if(c.id===1)expect(html).toContain('3/3');
+      if(c.id===3)expect(html).toContain('Смен: 4');
+      if(c.id===4||c.id===5)expect(html).toContain('Зажмите W');
+      r.coop.phase='won';
+      expect(active.html(r,me,null)).not.toContain('data-do="repeat"');
+    }
+  });
   it('показывает каждый раздел и формирует валидные команды с начала до конца игры',()=>{
     for(const level of [0,1,3,5,12]){
       const r=room();
@@ -42,4 +80,3 @@ describe('Русский интерфейс',()=>{
     expect(command(['do','not-an-action'])).toBeNull();
   });
 });
-

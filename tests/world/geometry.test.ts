@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto'
 import {describe,it,expect} from 'vitest'
 import * as T from 'three'
 import {createWorld} from '../../src/world/index'
-import {disposeObject} from '../../src/world/art'
+import {disposeObject,Form} from '../../src/world/art'
 import {makeLift} from '../../src/world/lift'
 import {layout,stage} from '../../shared/world/layout'
 import {createRoomProgress,LIFTABLES,ZONES} from '../../shared/rpg'
@@ -29,6 +29,24 @@ function fingerprint(root:T.Object3D) {
 }
 
 describe('procedural gym scenes',()=>{
+  it('bakes exact-sized batches, keeps dark colours and does not wrap large indices',()=>{
+    const b=new Form()
+    for(let i=0;i<2800;i++)b.box(i,0,0,.7,1,.6,0x14182f)
+    const mesh=b.mesh(),g=mesh.geometry,p=g.getAttribute('position'),n=g.getAttribute('normal')
+    const c=g.getAttribute('color')
+    expect(p.count).toBe(67200)
+    expect(g.index?.array).toBeInstanceOf(Uint32Array)
+    expect(g.index?.getX(g.index.count-1)).toBeGreaterThan(65535)
+    expect(n.count).toBe(p.count)
+    expect(new T.Vector3().fromBufferAttribute(n,0).length()).toBeCloseTo(1,4)
+    expect(new T.Color(c.getX(0),c.getY(0),c.getZ(0)).getHex()).toBe(0x14182f)
+    const other=b.box(0,0,0,1,1,1,0xffffff).mesh(false,false)
+    expect(other.geometry.getAttribute('position').count).toBe(24)
+    expect(other.geometry.index?.array).toBeInstanceOf(Uint16Array)
+    expect(p.count).toBe(67200)
+    disposeObject(mesh)
+    disposeObject(other)
+  })
   it('creates a finite, nonempty, distinct model for every registered object',()=>{
     const seen=new Set<string>()
     for(const item of LIFTABLES){
@@ -77,6 +95,59 @@ describe('procedural gym scenes',()=>{
     }
     expect(seen.size).toBe(12)
   },12000)
+  it('suspends Earth above the prompt, seats it on the rail and switches the finale by shared phase',()=>{
+    const scene=new T.Scene(),room=state(),w=createWorld(scene,12,layout(12))
+    room.now=1800000000000
+    const earth=scene.getObjectByName('Предмет 60')!
+    const field=scene.getObjectByName('Поле левитации')!
+    const halo=scene.getObjectByName('Солнечный венец')!
+    w.update(1,20,room)
+    expect(earth.position.y-earth.scale.y).toBeGreaterThan(1.6)
+    expect([field.visible,halo.visible]).toEqual([true,false])
+    const actionState=room.coop=action(12,60,'earth')
+    actionState.phase='countdown'
+    w.update(1,21,room)
+    expect(earth.position.y-earth.userData.halfHeight).toBeCloseTo(.913,2)
+    expect([field.visible,halo.visible]).toEqual([false,false])
+    actionState.phase='divine'
+    actionState.progress=.68
+    w.update(1,22,room)
+    expect(halo.visible).toBe(true)
+    actionState.phase='won'
+    actionState.progress=1
+    w.update(1,23,room)
+    expect(earth.position.y-earth.userData.halfHeight).toBeGreaterThan(2.15)
+    expect(halo.visible).toBe(true)
+    w.settings({quality:'low',sensitivity:1,effects:false,shake:false,music:0,sfx:0})
+    w.update(.033,23.033,room)
+    expect(halo.visible).toBe(false)
+    expect(earth.visible).toBe(true)
+    w.dispose()
+  })
+  it('stages the contest crate and trolley even in the home gym, restoring the zone goal after each event',()=>{
+    for(const zone of [0,1,7,12]){
+      const scene=new T.Scene(),room=state(),w=createWorld(scene,zone,layout(zone))
+      const id=ZONES.find(z=>z.id===zone)?.challenge
+      for(const kind of ['carry','push'] as const){
+        const name=kind==='carry'?'Турнирный груз':'Платформа для толкания'
+        const c=room.coop=action(zone,0,kind)
+        c.contestId=kind==='carry'?4:5
+        w.update(1,1,room)
+        if(id)expect(scene.getObjectByName('Предмет '+id)).toBeUndefined()
+        const prop=scene.getObjectByName(name)!
+        const start=prop.position.clone()
+        c.progress=1
+        w.update(1,2,room)
+        expect(prop.position.z-start.z).toBeCloseTo(6,2)
+        expect(new T.Box3().setFromObject(prop).min.y).toBeGreaterThan(-.01)
+        room.coop=null
+        w.update(1,3,room)
+        expect(scene.getObjectByName(name)).toBeUndefined()
+        if(id)expect(scene.getObjectByName('Предмет '+id)).toBeDefined()
+      }
+      w.dispose()
+    }
+  })
   it('moves weights from the stand to the local player through pauses, without hiding other stations',()=>{
     const zone=ZONES.find(z=>z.exercises.includes(4))!
     const anchors=layout(zone.id)
@@ -94,6 +165,33 @@ describe('procedural gym scenes',()=>{
     expect([bar.visible,item.visible]).toEqual([true,false])
     w.update(1,8,room,null)
     expect([bar.visible,item.visible]).toEqual([true,true])
+    w.dispose()
+  })
+  it('keeps background traffic off the playable arena on first low-quality entry',()=>{
+    const scene=new T.Scene(),room=state(),w=createWorld(scene,9,layout(9))
+    w.settings({quality:'low',sensitivity:1,effects:false,shake:false,music:0,sfx:0})
+    w.update(.016,.016,room)
+    const roads:T.Object3D[]=[]
+    scene.traverse(n=>{if(n.name==='Уличный поток')roads.push(n)})
+    expect(roads).toHaveLength(4)
+    const playable=new T.Box3(new T.Vector3(-11,0,-11),new T.Vector3(11,5,11))
+    const points=roads.map(o=>o.position.clone())
+    for(const obj of roads)expect(new T.Box3().setFromObject(obj).intersectsBox(playable)).toBe(false)
+    w.update(.05,19,room)
+    roads.forEach((road,i)=>expect(road.position.equals(points[i])).toBe(true))
+    w.settings({quality:'high',sensitivity:1,effects:true,shake:false,music:0,sfx:0})
+    w.update(.05,20,room)
+    roads.forEach((road,i)=>expect(road.position.equals(points[i])).toBe(false))
+    w.dispose()
+  })
+  it('enters an upgraded team gym directly without rebuilding on the first update',()=>{
+    const scene=new T.Scene(),room=state()
+    room.world.gymLevel=10
+    const w=createWorld(scene,0,layout(0),room)
+    const shell=scene.children[0]
+    expect(scene.getObjectByName('Снаряд на стойке 4')).toBeDefined()
+    w.update(.016,.016,room)
+    expect(scene.children[0]).toBe(shell)
     w.dispose()
   })
   it('rebuilds the home gym on an upgrade, not on normal ticks, preserving quality',()=>{
@@ -121,4 +219,3 @@ describe('procedural gym scenes',()=>{
     expect(scene.children.length).toBe(0)
   },8000)
 })
-

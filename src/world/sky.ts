@@ -67,4 +67,3 @@ export function sky(s:Stage,zone:number) {
   s.decor.add(bank)
   s.animate.push(t=>bank.rotation.y=t*.0036)
 }
-

@@ -62,4 +62,3 @@ test('Оба игрока выполняют совместное испытан
     try { await server?.close() } finally { fixture.cleanup() }
   }
 });
-

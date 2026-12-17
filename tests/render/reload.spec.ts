@@ -49,17 +49,54 @@ test('После восстановления WebGL управление сно�
   await page.goto('/')
   const veil=page.locator('#veil')
   await expect(veil).toBeHidden({timeout:20000})
-  const supported=await page.evaluate(()=>{
+  const locked=await page.evaluate(async ()=>{
     const canvas=document.querySelector<HTMLCanvasElement>('#game')!
     const extension=canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context')
-    if(!extension)return false
-    canvas.addEventListener('webglcontextlost',()=>setTimeout(()=>extension.restoreContext(),150),{once:true})
+    if(!extension)return null
+    const lost=new Promise<void>(ok=>canvas.addEventListener('webglcontextlost',()=>ok(),{once:true}))
     extension.loseContext()
-    return true
+    await lost
+    const inert=canvas.inert && document.querySelector<HTMLElement>('#ui')!.inert
+    window.setTimeout(()=>extension.restoreContext(),150)
+    return inert
   })
-  test.skip(!supported,'Проверочный API WebGL недоступен')
+  test.skip(locked===null,'Проверочный API WebGL недоступен')
+  expect(locked).toBe(true)
   await expect(veil).toBeHidden({timeout:16000})
   await expect.poll(()=>page.evaluate(()=>document.querySelector<HTMLCanvasElement>('#game')!.getContext('webgl2')?.isContextLost())).toBe(false)
+  await expect(page.locator('#ui')).toHaveJSProperty('inert',false)
   await page.locator('[data-do="panel:settings"]').click()
   await expect(page.locator('[data-do="quality:medium"]')).toBeVisible()
+})
+
+test('При недоступном WebGL есть понятное сообщение и повторный запуск',async ({page})=>{
+  // Simulate a browser with hardware acceleration switched off, only on the first load.
+  await page.addInitScript(()=>{
+    if(location.search!=='?no-gl')return
+    const getContext=HTMLCanvasElement.prototype.getContext
+    Object.defineProperty(HTMLCanvasElement.prototype,'getContext',{value:function(this:HTMLCanvasElement,type:string,options:unknown){
+      if(type==='webgl2')return null
+      return Reflect.apply(getContext,this,[type,options])
+    }})
+  })
+  await page.goto('/?no-gl')
+  await expect(page.locator('#hint')).toContainText('WebGL 2')
+  await expect(page.locator('#reload')).toBeVisible()
+  await page.evaluate(()=>history.replaceState(null,'','/'))
+  await page.locator('#reload').click()
+  await expect(page.getByLabel('Никнейм')).toBeVisible({timeout:15000})
+  await expect(page.locator('#veil')).toBeHidden({timeout:15000})
+})
+
+test('После прерванной загрузки ресурсов можно повторить запуск',async ({page})=>{
+  const assets=/\/assets\/game-[a-zA-Z0-9_-]+\.js(?:\?.*)?$/
+  // Block the built game module for this navigation, including preload retries.
+  await page.route(assets,route=>route.abort('failed'))
+  await page.goto('/')
+  await expect(page.locator('#hint')).toContainText('Не удалось открыть игру',{timeout:15000})
+  await page.unroute(assets)
+  await expect(page.locator('#reload')).toBeVisible()
+  await page.locator('#reload').click()
+  await expect(page.getByLabel('Никнейм')).toBeVisible({timeout:15000})
+  await expect(page.locator('#veil')).toBeHidden({timeout:15000})
 })

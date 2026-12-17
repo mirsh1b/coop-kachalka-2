@@ -163,6 +163,15 @@ body{background:#090f21}
 .slot-icon,.node{display:grid;place-items:center;flex:none;width:2.7em;height:2.7em;border-radius:.8em;background:linear-gradient(140deg,#ffffff24,#0505148c),var(--dye,#53429e);box-shadow:inset 0 0 0 1px #fff3}
 .slot-icon .gi{width:1.6em;height:1.6em}
 .rarity{font-weight:bold;font-size:.86em}
+@supports (background-clip:text) {
+  .rarity.r6,.rarity.r7{background:linear-gradient(110deg,#ffdab6,#ffaae1 20%,#b4abff 40%,#6cdefd 60%,#84f6c1 80%,#ffe47c);background-clip:text;color:transparent!important}
+  .rarity.r7{background-image:linear-gradient(110deg,#f68ed9 24%,#fff 42%,#ebb0ff 61%,#f68ed9 75%);background-size:230% 100%}
+  #ui:not(.subtle) .rarity.r7{animation:g-glint 3.4s ease-in-out infinite}
+}
+@keyframes g-glint{0%,15%{background-position:100%}72%,100%{background-position:0}}
+.filters select{max-width:13em}
+.gear .row .gb{min-width:0}
+#ui .gear .row .gb{padding-inline:.62em}
 .talent{flex-direction:row;align-items:center;gap:1em;position:relative}
 .talent .gb{margin-left:auto!important}
 .talent.earned{border-color:#8effbe6e}
@@ -173,6 +182,8 @@ body{background:#090f21}
 .gu-goal{right:1.1em;top:10.1em;width:20em;display:grid;gap:.6em;overflow-wrap:anywhere}
 #ui .gu-goal button.cap{font-size:.82em;letter-spacing:.13em;font-weight:800;display:flex;border:none;color:var(--purple);background:none;padding:0}
 #ui .gu-goal button.cap:hover{color:white}
+.gu-work.paired small{line-height:1.28}
+#ui.playing:has(.gu-overlay .modal) .gu-gains{visibility:hidden}
 .microgoal{padding-top:.65em;border-top:1px solid var(--hair);display:flex;align-items:center;gap:.5em}
 .microgoal b{margin-left:auto;color:var(--ok);font-variant-numeric:tabular-nums}
 .buffs{display:block;margin-top:.35em}
@@ -195,4 +206,3 @@ body{background:#090f21}
 .effort b{position:absolute;top:-.3em;width:.3em;height:1.55em;background:white;box-shadow:0 0 0 2px #12203e77,0 0 8px white;border-radius:.3em;transform:translateX(-50%)}
 @media(max-width:980px){.modal.wide .body{grid-template-columns:13em 1fr;gap:1em}.tiles.shelves{grid-template-columns:repeat(2,minmax(0,1fr))}.gu-quick{flex-wrap:wrap}.gu-zone{max-width:29vw;font-size:.82em}.gu-goal{width:23vw}.gu-work{width:48vw}.gu-energy{width:22vw}}
 @media(max-width:700px){.modal.wide .body{display:flex;gap:0}.gnav{display:flex;flex-wrap:nowrap;max-width:100%;flex-shrink:0;gap:.5em}.gnav .gb{white-space:nowrap}.gnav kbd{display:none!important}.tiles,.tiles.shelves{grid-template-columns:1fr}.gu-goal,.gu-zone{display:none}.gu-work,.gu-work.paired{width:92vw;bottom:9em;left:50%;right:auto;transform:translateX(-50%)}.gu-energy{width:40vw}.gu-hud .gu-quick{max-width:48vw}.branches{flex-wrap:wrap}}
-

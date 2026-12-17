@@ -9,6 +9,32 @@ function geom(key:string, create:()=>T.BufferGeometry) {
   if (!g) { g = create(); geometries.set(key,g) }
   return g
 }
+/** IcosahedronGeometry is normally unindexed to support UV seams. The world
+ * paints only vertex colours, so exactly coincident smooth vertices can share
+ * an index. Flat-shaded zero-detail solids intentionally keep separate faces. */
+function sphere(detail:number) {
+  const shape=new T.IcosahedronGeometry(.5,detail)
+  shape.deleteAttribute('uv')
+  if(!detail)return shape
+  const p=shape.getAttribute('position'),n=shape.getAttribute('normal')
+  const ids=new Map<string,number>(),verts:number[]=[],normals:number[]=[],ix:number[]=[]
+  for(let i=0;i<p.count;i++){
+    const key=[p.getX(i),p.getY(i),p.getZ(i),n.getX(i),n.getY(i),n.getZ(i)].join(':')
+    let id=ids.get(key)
+    if(id===undefined){
+      id=ids.size
+      ids.set(key,id)
+      verts.push(p.getX(i),p.getY(i),p.getZ(i))
+      normals.push(n.getX(i),n.getY(i),n.getZ(i))
+    }
+    ix.push(id)
+  }
+  shape.setAttribute('position',new T.Float32BufferAttribute(verts,3))
+  shape.setAttribute('normal',new T.Float32BufferAttribute(normals,3))
+  shape.setIndex(ix)
+  return shape
+}
+
 const cube = geom('box',()=>new T.BoxGeometry())
 const up = new T.Vector3(0,1,0)
 const q = new T.Quaternion(), v = new T.Vector3(), s = new T.Vector3()
@@ -17,10 +43,11 @@ export const PI=Math.PI, TAU=2*PI
 export const ink=0x20243c, graphite=0x343b57, chrome=0xbfd2d8, gold=0xffbc41, white=0xfff3de, red=0xe94541, blue=0x2597cd, mint=0x2cdba9
 
 export class Form {
-  private p:number[]=[]
-  private n:number[]=[]
-  private c:number[]=[]
-  private i:number[]=[]
+  // Keep only small draw commands until the final vertex/index counts are known.
+  // Large growing number[]s used to dominate transient CPU memory on fast travel.
+  private parts:{shape:T.BufferGeometry, pose:T.Matrix4, tint:Tint}[]=[]
+  private vertices=0
+  private indices=0
   private transform=new T.Matrix4()
   /** Add a model in its own local frame. */
   at(x:number,y:number,z:number,fn:(m:Form)=>void,turn=0,k=1) {
@@ -30,25 +57,30 @@ export class Form {
     return this
   }
   private draw(g:T.BufferGeometry,x:number,y:number,z:number,w:number,h:number,d:number,tint:Tint) {
-    matrix.compose(v.set(x,y,z),q,s.set(w,h,d)).premultiply(this.transform)
-    normal.getNormalMatrix(matrix)
-    const p=g.getAttribute('position'), n=g.getAttribute('normal'), index=g.getIndex()
-    const offset=this.p.length/3
-    color.set(tint)
-    for (let j=0;j<p.count;j++) {
-      v.fromBufferAttribute(p,j).applyMatrix4(matrix)
-      this.p.push(v.x,v.y,v.z)
-      v.fromBufferAttribute(n,j).applyNormalMatrix(normal)
-      this.n.push(v.x,v.y,v.z)
-      this.c.push(color.r,color.g,color.b)
-    }
-    if(index) for(let j=0;j<index.count;j++) this.i.push(offset+index.getX(j))
-    else for(let j=0;j<p.count;j++) this.i.push(offset+j)
+    const pose=new T.Matrix4().compose(v.set(x,y,z),q,s.set(w,h,d)).premultiply(this.transform)
+    this.parts.push({shape:g,pose,tint})
+    const count=g.getAttribute('position').count
+    this.vertices+=count
+    this.indices+=g.getIndex()?.count??count
     return this
   }
   box(x:number,y:number,z:number,w:number,h:number,d:number,tint:Tint,yaw=0,pitch=0,roll=0) {
     q.setFromEuler(e.set(pitch,yaw,roll,'YXZ'))
     return this.draw(cube,x,y,z,w,h,d,tint)
+  }
+  /** A flat-sided trapezoid, with the two upper corners inset independently. */
+  slope(x:number,y:number,z:number,w:number,h:number,d:number,tint:Tint,left:number,right:number) {
+    if(!left&&!right)return this.box(x,y,z,w,h,d,tint)
+    const a=left/w,b=right/w
+    const g=geom('slope:'+a+':'+b,()=>{
+      const shape=new T.BoxGeometry()
+      const p=shape.getAttribute('position')
+      for(let j=0;j<p.count;j++)if(p.getY(j)>0)p.setX(j,p.getX(j)<0?-.5+a:.5-b)
+      shape.computeVertexNormals()
+      return shape
+    })
+    q.identity()
+    return this.draw(g,x,y,z,w,h,d,tint)
   }
   cyl(x:number,y:number,z:number,r:number,h:number,tint:Tint,top=r,seg=12,roll=0,pitch=0) {
     const ratio=r>0?top/r:0
@@ -57,7 +89,7 @@ export class Form {
     return this.draw(g,x,y,z,r,h,r,tint)
   }
   ball(x:number,y:number,z:number,w:number,h:number,d:number,tint:Tint,detail=1) {
-    const g=geom('s'+detail,()=>new T.IcosahedronGeometry(.5,detail))
+    const g=geom('s'+detail,()=>sphere(detail))
     q.identity()
     return this.draw(g,x,y,z,w,h,d,tint)
   }
@@ -76,14 +108,41 @@ export class Form {
   }
   mesh(shadow=true,lit=true) {
     const g=new T.BufferGeometry()
-    g.setAttribute('position',new T.Float32BufferAttribute(this.p,3))
-    g.setAttribute('normal',new T.Float32BufferAttribute(this.n,3))
-    g.setAttribute('color',new T.Float32BufferAttribute(this.c,3))
-    g.setIndex(this.i)
+    const positions=new Float32Array(this.vertices*3)
+    const normals=lit?new Int16Array(this.vertices*3):null
+    const colors=new Uint16Array(this.vertices*3)
+    const indices=this.vertices>65535?new Uint32Array(this.indices):new Uint16Array(this.indices)
+    let offset=0,i=0
+    for(const {shape,pose,tint} of this.parts) {
+      const p=shape.getAttribute('position'),n=shape.getAttribute('normal'),index=shape.getIndex()
+      if(normals)normal.getNormalMatrix(pose)
+      color.set(tint)
+      // Keep dark tones: quantize linear RGB to sixteen bits, not eight.
+      const cr=Math.round(color.r*65535),cg=Math.round(color.g*65535),cb=Math.round(color.b*65535)
+      for(let j=0;j<p.count;j++){
+        const k=(offset+j)*3
+        v.fromBufferAttribute(p,j).applyMatrix4(pose)
+        positions[k]=v.x;positions[k+1]=v.y;positions[k+2]=v.z
+        colors[k]=cr;colors[k+1]=cg;colors[k+2]=cb
+        if(normals) {
+          v.fromBufferAttribute(n,j).applyNormalMatrix(normal)
+          normals[k]=Math.round(v.x*32767)
+          normals[k+1]=Math.round(v.y*32767)
+          normals[k+2]=Math.round(v.z*32767)
+        }
+      }
+      if(index)for(let j=0;j<index.count;j++)indices[i++]=offset+index.getX(j)
+      else for(let j=0;j<p.count;j++)indices[i++]=offset+j
+      offset+=p.count
+    }
+    this.parts=[];this.indices=0;this.vertices=0
+    g.setAttribute('position',new T.BufferAttribute(positions,3))
+    if(normals)g.setAttribute('normal',new T.BufferAttribute(normals,3,true))
+    g.setAttribute('color',new T.BufferAttribute(colors,3,true))
+    g.setIndex(new T.BufferAttribute(indices,1))
     const m=lit?new T.MeshLambertMaterial({vertexColors:true}):new T.MeshBasicMaterial({vertexColors:true})
     const obj=new T.Mesh(g,m)
     obj.castShadow=shadow; obj.receiveShadow=lit
-    this.p=[];this.c=[];this.i=[];this.n=[]
     return obj
   }
 }

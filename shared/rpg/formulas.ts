@@ -181,12 +181,19 @@ export function liftPower(p:RpgPlayer,id:number,w:RpgWorld) {
   const share=item.muscles.reduce((n,k)=>n+p.stats[k],0)/MUSCLES.reduce((n,k)=>n+p.stats[k],0)
   return p.power*(.78+.49*share)*(w.eventId===9?1.22:1)
 }
+/** Base payout per participant; the one-time bonus depends on personal collection, not the team. */
+export function teamPrize(w:RpgWorld,zone:number,reason:'gate'|'contest'|'marathon'|'lift'){
+  const rate={gate:400,contest:180,marathon:240,lift:74}[reason]
+  return Math.round(ZONES[(zone||w.unlocked)-1].income*rate*(w.friendship>=15?1.25:1))
+}
+export const contestPrize=(w:RpgWorld,zone:number)=>teamPrize(w,zone,'contest')
 export function objectPreview(p:RpgPlayer,id:number,w:RpgWorld,b=modifiers(p,w)){
   const obj=LIFTABLES[id-1]
-  const energy=Math.max(0,4*(1-b('endurance')))
-  const reward=(obj?.reward??0)*(1+b('economy'))*(w.eventId===1?2:1)
+  const teamReward=obj?teamPrize(w,obj.zone,obj.teamOnly&&!w.completed.includes(obj.zone)?'gate':'lift'):0
+  const energy=Math.max(0,(obj?.teamOnly?2:4)*(1-b('endurance')))
+  const reward=obj?.teamOnly?teamReward:(obj?.reward??0)*(1+b('economy'))*(w.eventId===1?2:1)
   const firstBonus=p.totals.objects[id]?0:obj?.firstBonus??0
-  return {energy,reward,firstBonus,weight:obj?.weight??0,cooldown:950}
+  return {energy,reward,teamReward,firstBonus,weight:obj?.weight??0,cooldown:obj?.teamOnly?650:950}
 }
 export function unlockedExercises(zone:number,w:RpgWorld) {
   return zone===0?zoneById(0).exercises.slice(0,Math.min(8,3+Math.floor(w.gymLevel*.6))):zoneById(zone).exercises

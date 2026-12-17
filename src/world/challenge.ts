@@ -20,7 +20,8 @@ function challengeSize(id:number) {
 // Keep heads out of the cargo volume. The carrying camera looks towards +Z,
 // the normal lift camera towards -Z. The handles stay on the authoritative rail.
 function clearance(id:number) {
-  if(id<0)return 1.34
+  if(id===-2)return .794
+  if(id===-1)return 1.34
   if(id===39||id===38||id===40||id===49||id===50)return 1.93
   if(id===60||id===56||id===59)return 2.04
   if(id===16)return .76
@@ -42,6 +43,31 @@ function trolley() {
   for(let j=0;j<4;j++)b.cyl(0,.48+j*.144,0,.535,.136,j%2?ink:0x9d4544,undefined,16)
   const root=new T.Group()
   root.name='Платформа для толкания'
+  root.add(b.mesh())
+  return root
+}
+
+// A tournament carry is independent of the current zone's challenge object.
+function eventCrate() {
+  const b=new Form()
+  for(let i=0;i<5;i++){
+    b.box(0,-.343+i*.172,0,1.357,.166,.881,i%2?0xa35e34:0xb77343)
+  }
+  for(const d of [-1,1]){
+    b.box(0,d*.435,0,1.39,.09,.952,0x704739)
+    for(const k of [-1,1]){
+      b.box(k*.571,0,d*.441,.103,.974,.074,ink)
+      b.box(d*.673,0,k*.369,.077,.937,.097,0x744429)
+      for(const h of [-.358,.358])b.cyl(k*.571,h,d*.48,.029,.019,chrome,undefined,6,0,PI/2)
+      b.box(k*.099,.146,d*.469,.288,.076,.033,gold,0,0,-k*.736)
+    }
+    b.box(0,0,d*.446,.638,.612,.029,ink)
+    b.box(0,-.015,d*.467,.078,.358,.031,gold)
+    b.box(0,-.211,d*.467,.326,.047,.03,white)
+  }
+  const root=new T.Group()
+  root.name='Турнирный груз'
+  root.userData.halfHeight=.487
   root.add(b.mesh())
   return root
 }
@@ -70,6 +96,36 @@ function rollingLane() {
   return path.mesh(false,false)
 }
 
+/** A suspended planet must not swallow a player walking into the prompt.
+ * During the countdown it settles onto the same lifting rig as the other loads. */
+function celestialFX(parent:T.Group) {
+  const b=new Form()
+  for(let i=0;i<16;i++){
+    const a=TAU*i/16
+    b.at(0,0,0,u=>{
+      u.box(0,.134,1.368,.231,.047,.231,i%4?0x89eafd:gold,PI/4)
+      u.cyl(0,.24,.944,.041,.403,0x82e0ff,.008,5)
+    },a)
+  }
+  for(const [h,r] of [[.078,1.683],[.413,.932],[.96,.572]]){
+    b.ring(0,h,0,r,.028,0xa7fbff,PI/2,0,40)
+  }
+  const flux=b.mesh(false,false)
+  flux.name='Поле левитации'
+  const rays=new Form()
+  for(let i=0;i<36;i++){
+    const a=i*TAU/36
+    const l=i%3?.275:.673,r=2.61+l*.5
+    rays.box(Math.cos(a)*r,Math.sin(a)*r,0,l,.062,.047,i%3?0xffe691:0xfff5df,0,0,a)
+    if(i%3===0)rays.box(Math.cos(a)*(r+.56),Math.sin(a)*(r+.56),0,.135,.135,.064,gold,0,0,a+PI/4)
+  }
+  const halo=rays.mesh(false,false)
+  halo.name='Солнечный венец'
+  halo.visible=flux.visible=false
+  parent.add(flux,halo)
+  return {flux,halo}
+}
+
 export function createChallenge(root:T.Group,zone:number,gate:Anchor|undefined) {
   const lift=new T.Group()
   lift.name='Совместный подъём'
@@ -96,15 +152,20 @@ export function createChallenge(root:T.Group,zone:number,gate:Anchor|undefined) 
   meter.rotation.x=-PI/2
   meter.position.set(stage.x,.066,stage.z)
   lift.add(handles,forks,platform,lane,meter,shadow)
+  const glow=zone>=11?celestialFX(lift):null
   root.add(lift)
   let active=0, cargo:T.Group|undefined,clouds:T.Object3D|undefined,liftHeight=0,shift=0
   const resting=gate ? +gate.id : 0
+  let hover=0,spinTime=0,baseScale=1
   const change=(id:number)=>{
     if(cargo)disposeObject(cargo)
     active=id
-    cargo=id===-1?trolley():id?makeLift(id,challengeSize(id)):undefined
+    hover=(id===60||id===56)&&id===resting?1:0
+    if(glow)glow.flux.visible=glow.halo.visible=false
+    cargo=id===-2?eventCrate():id===-1?trolley():id?makeLift(id,challengeSize(id)):undefined
     clouds=cargo?.getObjectByName('Облака')
     if(cargo) {
+      baseScale=cargo.scale.x
       cargo.position.set(stage.x,(cargo.userData.halfHeight??0)+.054,stage.z)
       const size=new T.Box3().setFromObject(cargo).getSize(new T.Vector3())
       shadow.scale.set(size.x*.685,1,size.z*.756)
@@ -120,7 +181,8 @@ export function createChallenge(root:T.Group,zone:number,gate:Anchor|undefined) 
     const action=room.coop?.zone===zone?room.coop:null
     const engaged=action&&action.phase!=='invite'&&action.kind!=='marathon'&&action.kind!=='contest'
     const push=engaged&&action.kind==='push'
-    const id=push?-1:engaged&&action.objectId?action.objectId:resting
+    const cargoRun=engaged&&action.kind==='carry'&&action.objectId===0
+    const id=push?-1:cargoRun?-2:engaged&&action.objectId?action.objectId:resting
     if(id!==active)change(id)
     if(!cargo)return
     const progress=engaged ? T.MathUtils.clamp(action.progress,0,1):0
@@ -141,13 +203,41 @@ export function createChallenge(root:T.Group,zone:number,gate:Anchor|undefined) 
     lane.visible=!!moving
     meter.visible=!!engaged&&progress>0&&!moving
     if(meter.visible)meter.geometry.setDrawRange(0,6*Math.floor(progress*96))
-    const y=push?0:(cargo.userData.halfHeight+liftHeight+(engaged?.133:.035))
-    cargo.position.set(stage.x,y,z+shift)
+    const heavenly=id===60||id===56
+    const radiant=id===60&&engaged&&(action.phase==='divine'||action.phase==='won')
+    meter.material.color.setHex(radiant?gold:mint)
+    if(heavenly)hover=T.MathUtils.damp(hover,engaged?0:1,8.5,dt)
+    // The full-size load unfolds on approach, leaving the skyline visible at spawn.
+    const sizeFactor=1-hover*.17
+    if(heavenly)cargo.scale.setScalar(baseScale*sizeFactor)
+    const floatHeight=1.812+(effects?.072*Math.cos(time*1.103):0)
+    const bottom=T.MathUtils.lerp(liftHeight+(engaged?.133:.035),floatHeight,hover)
+    cargo.position.set(stage.x,push?0:cargo.userData.halfHeight*sizeFactor+bottom,z+shift)
+    // Keep both devices looking at the same hemisphere; smooth sparse server timestamps.
+    if(id>=49&&id!==55) {
+      const now=room.now?room.now*.001:time
+      spinTime=Math.abs(now-spinTime)>1?now:T.MathUtils.damp(spinTime+dt,now,5,dt)
+      cargo.rotation.y=(spinTime*.163)%TAU
+      if(clouds)clouds.rotation.y=(spinTime*.089)%TAU
+    }else cargo.rotation.y=engaged||!effects?0:Math.sin(time*.53)*.162
     shadow.position.z=z+shift
     shadow.rotation.y=cargo.rotation.y
-    shadow.material.opacity=push?1:Math.max(.25,1-liftHeight*.33)
-    cargo.rotation.y=id>=49&&id!==55?time*.163:engaged||!effects?0:Math.sin(time*.53)*.162
-    if(clouds)clouds.rotation.y=time*.089
+    shadow.material.opacity=push?1:Math.max(.25,1-bottom*.33)
+    if(glow) {
+      const {halo,flux}=glow
+      flux.visible=effects&&heavenly&&hover>.07
+      if(flux.visible){
+        flux.position.set(stage.x,.01,z+shift)
+        flux.scale.set(hover,hover,hover)
+        flux.rotation.y=time*.663
+      }
+      halo.visible=effects&&!!radiant
+      if(halo.visible){
+        halo.position.copy(cargo.position)
+        halo.position.z-=.225
+        halo.rotation.z=(spinTime*.196)%TAU
+        halo.scale.setScalar(1+.027*Math.sin(time*3.94))
+      }
+    }
   }
 }
-

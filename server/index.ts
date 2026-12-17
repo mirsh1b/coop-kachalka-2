@@ -1,3 +1,4 @@
+import { isIPv6 } from 'node:net'
 import { makeServer } from './http'
 
 declare const __GYM_PROD__: boolean
@@ -9,7 +10,8 @@ if (!Number.isInteger(port) || port<0 || port>65535) throw new Error('Невер
 const host=process.env.HOST || (dev?'127.0.0.1':'0.0.0.0')
 const server=await makeServer({dev,saveDir:process.env.SAVE_DIR||'saves'})
 const bound=await server.listen(port,host)
-console.log('КАЧАЛКА БОГОВ · '+(dev?'dev':'production')+' · http://'+host+':'+bound)
+const displayHost=host==='0.0.0.0' || host==='::' ? 'localhost' : isIPv6(host) ? '['+host+']' : host
+console.log('КАЧАЛКА БОГОВ · '+(dev?'dev':'production')+' · http://'+displayHost+':'+bound)
 
 let closing=false
 const stop=async()=>{

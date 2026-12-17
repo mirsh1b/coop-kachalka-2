@@ -5,6 +5,7 @@ import {court, lamp, skyline, tree} from './gym'
 import {flatBlock,house,tower} from './landmarks'
 import {aircraft,car,cargo,ship} from './vehicles'
 import {cup} from './stations'
+import {cityLots} from '../../shared/world/layout'
 
 function scoreboard(s:Stage,text:string) {
   const {floor:f,light:l,decor}=s
@@ -230,6 +231,7 @@ export function giantCity(s:Stage) {
     const road=new Form()
     for(let i=0;i<3;i++)road.at(-6.977+i*6.787,0,0,b=>car(b,22+(j+i)%7),0,.239)
     const traffic=road.mesh(false)
+    traffic.name='Уличный поток'
     traffic.rotation.y=yaw
     decor.add(traffic)
     s.animate.push(t=>{
@@ -237,13 +239,10 @@ export function giantCity(s:Stage) {
       traffic.position.set(Math.cos(yaw)*along-Math.sin(yaw)*13.148,.023,-Math.sin(yaw)*along-Math.cos(yaw)*13.148)
     })
   }
-  for(const d of [-1,1]){
-    for(let i=0;i<4;i++){
-      m.at(d*6.57,.026,-8.311+i*4.09,b=>house(b),.145,.462)
-      m.at(d*6.819,.026,-7.519+i*4.09,b=>tree(b),0,.23)
-    }
-    lamp(m,l,d*11.751,-11.789)
+  for(const lot of cityLots){
+    m.at(lot.house.x,.026,lot.house.z,b=>house(b),.145,.462)
+    m.at(lot.tree.x,.026,lot.tree.z,b=>tree(b),0,.23)
   }
+  for(const d of [-1,1])lamp(m,l,d*11.751,-11.789)
   lettering(decor,'ГОРОД ТИТАНОВ',0,3.418,-14.548,5.727,1.021,gold,ink)
 }
-

@@ -66,9 +66,11 @@ function surfaceColor(id:number,x:number,y:number,z:number) {
 
 function shell(id:number,detail:number,clouds=false) {
   const g=new T.IcosahedronGeometry(1,detail)
+  g.deleteAttribute('uv') // no mapped images on the procedurally coloured globe
   const p=g.getAttribute('position')
   const face=new T.Vector3(),v=new T.Vector3()
-  const color=new T.Color(),colors:number[]=[],triangles:number[]=[]
+  const color=new T.Color(),data=new Float32Array(p.count*3)
+  let index=0
   for(let i=0;i<p.count;i+=3) {
     face.set(0,0,0)
     for(let j=0;j<3;j++)face.add(v.fromBufferAttribute(p,i+j))
@@ -76,15 +78,22 @@ function shell(id:number,detail:number,clouds=false) {
     const {x,y,z}=face
     if(clouds){
       const cover=wave(x*1.77,y*2.783,z*1.366)+.42*Math.cos(x*13+z*7+y*48+.8*Math.sin(x*21))
-      if(cover>1.086&&Math.abs(y)<.913)triangles.push(i,i+1,i+2)
+      if(cover>1.086&&Math.abs(y)<.913)for(let k=i;k<i+3;k++){
+        data[index++]=p.getX(k);data[index++]=p.getY(k);data[index++]=p.getZ(k)
+      }
       continue
     }
     color.setHex(surfaceColor(id,x,y,z))
     color.multiplyScalar(.964+.047*Math.sin(433*x+341*y+282*z))
-    for(let j=0;j<3;j++)colors.push(color.r,color.g,color.b)
+    for(let j=0;j<3;j++){
+      data[index++]=color.r;data[index++]=color.g;data[index++]=color.b
+    }
   }
-  if(clouds)g.setIndex(triangles)
-  else g.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+  if(clouds){
+    // Weather is unlit. Only upload faces which survived the coverage mask.
+    g.deleteAttribute('normal')
+    g.setAttribute('position',new T.BufferAttribute(data.slice(0,index),3))
+  }else g.setAttribute('color',new T.BufferAttribute(data,3))
   if(id===53||id===54){
     for(let i=0;i<p.count;i++) {
       v.fromBufferAttribute(p,i)

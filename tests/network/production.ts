@@ -1,6 +1,7 @@
 /**
  * Run after npm run build: node --import tsx tests/network/production.ts
- * Add --extended for timed co-op modes. Add --all-zones to cover every campaign gate on accelerated saves.
+ * Add --extended for timed co-op modes, --all-zones for every campaign gate on accelerated saves,
+ * and --all-contests for all six tournament formats (~65 s including the one-minute round).
  * Only disposable rooms on a random loopback port. No production save directory, seeds or debug routes.
  */
 import assert from 'node:assert/strict'
@@ -10,7 +11,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { io, type Socket } from 'socket.io-client'
 import { RoomStore } from '../../server/persistence'
 import type { ClientEvents, ServerEvents, GameAction, Handshake, Ticket } from '../../shared/types'
-import { ZONES } from '../../shared/rpg'
+import { ZONES, PETS, gymCost } from '../../shared/rpg'
+import { layout } from '../../shared/world/layout'
 import { createFixture } from './fixture'
 
 type Client=Socket<ServerEvents,ClientEvents>
@@ -175,7 +177,68 @@ async function challenge(fixture:ReturnType<typeof createFixture>,zone:number,ob
   }
   return pair
 }
-async function teamTrial(mode:'support'|'contest'|'marathon'|'push') {
+async function clubTrial() {
+  const fixture=createFixture(3)
+  const seed=new RoomStore(fixture.saveDir).load(fixture.code)!
+  fixture.cleanup()
+  const {world}=seed.room
+  world.fund=0
+  world.nextEvent=world.playTime+2500
+  store.commit(seed)
+  const pair=await Promise.all(fixture.tickets.map(resume))
+  const [a,b]=pair
+  const cost=gymCost(world)
+  const observed=pair.map(p=>{
+    const seen={event:0,notices:0,gym:0,pet:''}
+    p.socket.on('patch',patch=>{
+      if (patch.world?.eventId) seen.event=patch.world.eventId
+      if (patch.world?.gymLevel) seen.gym=patch.world.gymLevel
+      const newPet=patch.players?.find(player=>player.id===b.ticket.id)?.pet
+      if (newPet) seen.pet=newPet
+    })
+    p.socket.on('events',events=>{seen.notices+=events.filter(e=>e.type==='event').length})
+    return seen
+  })
+  await act(a,{type:'donate',amount:cost})
+  const attempts=await Promise.all(pair.map(p=>command(p,{type:'upgradeGym'})))
+  assert.equal(attempts.filter(r=>r.ok).length,1)
+  await act(b,{type:'pet',petId:PETS[1].id})
+  const until=Date.now()+7000
+  while(observed.some(s=>!s.notices) && Date.now()<until) await sleep(50)
+  const result=inspect(a)
+  assert.equal(result.world.fund,0)
+  assert.equal(result.world.gymLevel,world.gymLevel+1)
+  assert.ok(result.world.eventId>0)
+  assert.equal(result.players[0].pet,seed.room.players[0].pet)
+  assert.equal(result.players[1].pet,PETS[1].id)
+  for(const s of observed)
+    assert.deepEqual(s,{event:result.world.eventId,notices:1,gym:result.world.gymLevel,pet:PETS[1].id})
+  console.log('PASS gym: one shared upgrade under contention, personal pet, same server event once per client')
+  return pair
+}
+async function syncStation(zone:3|12,exerciseId:17|18) {
+  const fixture=createFixture(zone)
+  const seed=new RoomStore(fixture.saveDir).load(fixture.code)!
+  fixture.cleanup()
+  const anchor=layout(zone).find(a=>a.kind==='exercise' && a.id===String(exerciseId))!
+  seed.room.players.forEach((p,i)=>{p.pos={x:anchor.x+(i?1.42:-1.42),y:0,z:anchor.z}})
+  store.commit(seed)
+  const pair=await Promise.all(fixture.tickets.map(resume))
+  const order=exerciseId===17?pair:[...pair].reverse()
+  const train:GameAction={type:'train',exerciseId,active:true}
+  await act(order[0],train)
+  const waiting=inspect(order[0])
+  assert.equal(waiting.world.teamReps,0)
+  assert.ok(waiting.players.some(p=>p.pendingSync?.exerciseId===exerciseId))
+  await sleep(120)
+  await act(order[1],train)
+  const result=inspect(order[1])
+  assert.equal(result.world.teamReps,2)
+  assert.ok(result.players.every(p=>!p.pendingSync && p.totals.sync===1 && p.totals.perfect===1))
+  console.log('PASS paired exercise '+exerciseId+': both get the timing bonus, no solo payout')
+  return pair
+}
+async function teamTrial(mode:'support'|'contest'|'marathon'|'push', contestId:1|2|3|4|5|6=6) {
   const fixture=createFixture({support:12,contest:5,marathon:1,push:2}[mode])
   const seed=new RoomStore(fixture.saveDir).load(fixture.code)!
   fixture.cleanup()
@@ -206,11 +269,18 @@ async function teamTrial(mode:'support'|'contest'|'marathon'|'push') {
     console.log('PASS extra: spotting, energy transfer + cooldown, divine union, teleport')
     return pair
   }
-  await act(a,mode==='contest'?{type:mode,contestId:6}:{type:mode})
+  await act(a,mode==='contest'?{type:mode,contestId}:{type:mode})
   await act(b,{type:'accept'})
+  const physical=mode==='contest' && (contestId===4 || contestId===5)
+  if (mode==='push' || physical) {
+    const room=inspect(a)
+    assert.equal(room.coop?.kind,contestId===4?'carry':'push')
+    assert.deepEqual(room.players.map(p=>[p.pos.x,p.pos.z]),[[-1.2,-2],[1.2,-2]])
+  }
   await sleep(3400)
+  if (mode==='push' || physical)
+    await walk(pair,mode==='push'?2:5,[[-1.2,-2],[1.2,-2]],[[-1.2,4],[1.2,4]])
   if (mode==='push') {
-    await walk(pair,2,[[-1.2,-2],[1.2,-2]],[[-1.2,4],[1.2,4]])
     await pairs(pair,7)
     console.log('PASS extra: platform push with two clients and distance gate')
   } else if (mode==='marathon') {
@@ -223,17 +293,29 @@ async function teamTrial(mode:'support'|'contest'|'marathon'|'push') {
     assert.ok(result.players.every((p,i)=>p.totals.exercises[i+1]>0))
     console.log('PASS extra: two different exercises add to a shared team marathon')
   } else {
-    for (let i=0;i<16;i++) {
+    const reps=contestId===2?35:contestId===6?16:13
+    for (let i=0;i<reps;i++) {
       if (i) await sleep(730)
-      await Promise.all(pair.map(p=>act(p,{type:'rep'})))
+      // Relay needs ordered A, B, A, B even under high load.
+      await act(a,{type:'rep'})
+      await act(b,{type:'rep'})
     }
     const running=inspect(a)
     assert.equal(running.coop!.scores.length,4)
+    if (contestId===1) {
+      const weights=running.coop!.bestAttempts!
+      assert.equal(weights.length,3)
+      assert.ok(weights[0]>=weights[1] && weights[1]>=weights[2] && weights[2]>0)
+    }
+    if (contestId===2) assert.equal(running.coop!.scores[0],3500)
+    if (contestId===3) assert.equal(running.coop!.handoffs,25)
     await sleep(Math.max(0,running.coop!.expiresAt-Date.now())+500)
     const result=inspect(a)
-    assert.equal(result.world.championship,true)
+    assert.equal(result.world.championship,contestId===6)
+    assert.ok(result.world.bestScores[contestId]>0)
     assert.ok(result.players.every(p=>p.totals.contests>0))
-    console.log('PASS extra: timed team championship, three opponents, final score + rewards')
+    if (physical) assert.ok(result.players.every(p=>p.pos.z>=3.7))
+    console.log('PASS extra: timed team contest '+contestId+', three opponents, final score + rewards')
   }
   return pair
 }
@@ -248,8 +330,11 @@ async function main() {
       jobs.push(challenge(fixture,zone.id,zone.challenge))
     }
   }
-  if (process.argv.includes('--extended'))
-    jobs.push(teamTrial('support'),teamTrial('contest'),teamTrial('marathon'),teamTrial('push'))
+  const extended=process.argv.includes('--extended'), allContests=process.argv.includes('--all-contests')
+  if (extended) jobs.push(teamTrial('support'),teamTrial('marathon'),teamTrial('push'),
+    syncStation(3,17),syncStation(12,18),clubTrial())
+  if (extended || allContests) jobs.push(teamTrial('contest',4),teamTrial('contest',5),teamTrial('contest',6))
+  if (allContests) jobs.push(teamTrial('contest',1),teamTrial('contest',2),teamTrial('contest',3))
   const trials=await Promise.allSettled(jobs)
   const failed=trials.filter(t=>t.status==='rejected')
   if (failed.length) throw new AggregateError(failed.map(t=>t.reason),'Production trials failed')

@@ -29,6 +29,7 @@ export function createFixture(zone=1) {
 
 /** Use via context.addInitScript(seedBrowser,fixture.tickets[0]) before opening the game. */
 export function seedBrowser(ticket:Ticket) {
+  if (location.protocol!=='http:' && location.protocol!=='https:') return
   localStorage.setItem('gym-of-gods:room:1:latest',ticket.code)
   localStorage.setItem('gym-of-gods:room:1:'+ticket.code,ticket.token)
 }

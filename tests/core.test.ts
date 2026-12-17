@@ -28,6 +28,19 @@ describe('Renderer budget', () => {
     for(let i=0;i<6000;i++) budget.measure(1/60)
     expect(ratio()).toBe(max)
   })
+  it('retains a bounded performance range on pixel-capped displays',()=>{
+    for(const level of ['high','medium','low'] as const) {
+      const budget=new PixelBudget()
+      const current=()=>budget.ratio(level,3840,2160,1.5)
+      const normal=current()
+      for (let i=0;i<200;i++) budget.measure(1/18)
+      expect(current()).toBeLessThan(normal)
+      expect(current()).toBeGreaterThanOrEqual(normal*.55)
+      // Six recovery windows of 7.5s, plus headroom for the first mixed sample.
+      for (let i=0;i<5400;i++) budget.measure(1/90)
+      expect(current()).toBe(normal)
+    }
+  })
   it('disables optional effects on low without overwriting user preference', () => {
     const settings={quality:'low' as const, sensitivity:1, effects:true, shake:false, music:0, sfx:0}
     expect(detailSettings(settings).effects).toBe(false)

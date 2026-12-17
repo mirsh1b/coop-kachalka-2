@@ -3,8 +3,9 @@ import {
   SLOTS, GEAR, BONUSES, RARITIES, RARITY_COLORS, TALENTS, PETS, SPECS, FRIENDSHIP_REWARDS,
   GYM_UPGRADES, LIFTABLES, LEAGUES, CONTESTS, ZONES, HOME, price, gearById, petLevel, teamPower,
   specCost, resetCost, breakdown, effectiveStats, leagueIndex, gymCost, friendshipRequired, challengeHint,
-  QUESTS, ACHIEVEMENTS, questProgress, questReward, objectPreview, petBonus, salePrice,
+  QUESTS, ACHIEVEMENTS, questProgress, questReward, objectPreview, petBonus, salePrice, contestPrize, teamPrize,
 } from '../../shared/rpg';
+import {near} from '../../shared/rpg/reward';
 import {btn,esc,n,meter,kbd,icon} from './kit';
 
 export const NAV = [
@@ -51,12 +52,15 @@ function profile(p:PlayerState,r:RoomState){
 const rarity=(i:number)=>`<span class="rarity r${i}" style="color:${RARITY_COLORS[i]}">${esc(RARITIES[i])}</span>`;
 function shop(p:PlayerState,r:RoomState,f:Filters,inventory:boolean){
   const room=r.world;
+  const sets=[...new Set(GEAR.filter(x=>x.zone<=room.unlocked||p.inventory.includes(x.id)).map(x=>x.set))];
+  const set=sets.includes(f.set)?f.set:'';
   const controls=`<div class="line filters">
   ${data('slot','Слот',f.slot,[['','Все'],...Object.entries(SLOTS)])}
+  ${sets.length>1?data('set','Комплект',set,[['','Все'],...sets.map((x):[string,string]=>[x,x])]):''}
   ${data('order','Порядок',f.order,[['zone','По залу'],['price','По цене'],['bonus','По бонусу'],['rarity','По редкости']])}
   ${btn('nav:'+(inventory?'shop':'inventory'),inventory?'В магазин':'Надеть вещи',inventory?'shop':'bag')}
   </div>`;
-  const all=GEAR.filter(x=>(!f.slot||x.slot===f.slot)&&(inventory?p.inventory.includes(x.id):x.zone<=room.unlocked));
+  const all=GEAR.filter(x=>(!f.slot||x.slot===f.slot)&&(!set||x.set===set)&&(inventory?p.inventory.includes(x.id):x.zone<=room.unlocked));
   const sorted=all.sort((a,b)=>(f.order==='price'?a.price-b.price:f.order==='bonus'?b.value-a.value:f.order==='rarity'?b.rarity-a.rarity:a.zone-b.zone));
   const equipment=Object.values(p.equipment).map(id=>gearById.get(id));
   const offer=(x:InventoryItem)=>{
@@ -74,9 +78,9 @@ function shop(p:PlayerState,r:RoomState,f:Filters,inventory:boolean){
       ${focus}<h3>${esc(x.name)}</h3>
       <small>${esc(x.description)}</small>
       <div class="line"><b>${esc(BONUSES[x.bonus])}</b><b class="ok">+${pct(x.value)}</b></div>
-      <div class="line"><small class="${active?'sun':diff>0?'ok':diff<0?'red':''}">${compare}</small><small>${pieces}/9</small></div>
+      <div class="line"><small class="${active?'sun':diff>0?'ok':diff<0?'red':''}">${compare}</small><small title="Комплект ${esc(x.set)}">Собрано ${pieces}/9</small></div>
       <div class="row">${!owned?action('buy:'+x.id,label,'coin',need||!enough):active?action('unequip:'+x.id,'Снять','tick',false,'picked'):action('equip:'+x.id,'Надеть','bag')}
-      ${inventory&&!active?action('sell:'+x.id,x.zone>room.unlocked?'Зал '+x.zone:'За '+n(salePrice(x)),'coin',x.zone>room.unlocked,'plain'):''}</div></article>`;
+      ${inventory&&!active?action('sell:'+x.id,x.zone>room.unlocked?'Зал '+x.zone:'Продать · '+n(salePrice(x)),'coin',x.zone>room.unlocked,'plain'):''}</div></article>`;
   };
   return controls+(sorted.length?tiles(sorted.map(offer).join(''),'shelves'):hint(inventory?'В этом разделе пока пусто. Примерьте вещи в магазине.':'Вещи этого типа откроются позже.'))+
     hint('Один комплект: 3 вещи дают +6% опыта, 6 вещей ещё +5% к тренировкам, 9 вещей ещё +5% к мощи.');
@@ -127,6 +131,12 @@ function quests(p:PlayerState,r:RoomState,awards:boolean){
 
 function friends(p:PlayerState,r:RoomState){
   const w=r.world, partner=r.players.find(v=>v.id!==p.id),wait=!partner?.online;
+  const unavailable=!!r.coop||wait||partner?.zone!==p.zone;
+  const close=near(p,partner);
+  const cooldown=Math.max(0,Math.ceil((p.supportReady-r.now)/1000));
+  const help=wait?'Ждём напарника':!close?'Подойдите друг к другу':cooldown?'Помощь через '+cooldown+' с':'Страхуйте друга во время подхода';
+  const notReady=!close||cooldown>0;
+  const transfer=partner?Math.min(25,Math.floor(p.energy),Math.floor(partner.maxEnergy-partner.energy)):0;
   const awards=FRIENDSHIP_REWARDS.filter(([lvl])=>lvl<=w.friendship);
   const next=FRIENDSHIP_REWARDS[awards.length];
   const goal=friendshipRequired(w.friendship);
@@ -134,8 +144,16 @@ function friends(p:PlayerState,r:RoomState){
     figure('Напарник',partner?.name||'Ждём')+figure('Общая мощь',teamPower(r))+
     meter(goal?w.friendshipXp/goal:1,'violet')+figure('Опыт дружбы',goal?n(w.friendshipXp)+' / '+goal:'Максимум')+
     (next?hint('На '+next[0]+' уровне: '+esc(next[1])):''))+
-    tiles(card('Помощь',action('assist','Страховать','people',wait)+action('share','Передать энергию','power',wait)+action('boost','Передать силу','gym',wait||w.friendship<18)+action('teleport','К напарнику','right',wait||w.friendship<12))+
-      card('Вместе',action('marathon','Марафон','people',wait||!!r.coop)+action('push',w.unlocked<2?'Толкание · Зал 2':'Толкать платформу','gym',wait||!!r.coop||w.unlocked<2)+action('union','Объединиться','star',wait||w.friendship<30)+btn('nav:contest','Соревнования','trophy')))+
+    tiles(card('Помощь',hint(help)+
+      action('assist','Страховать','people',notReady||p.energy<4||!partner?.lastExercise||r.now-partner.lastRep>4500)+
+      action('share',transfer>=5?'Передать энергию · '+transfer:'Передать энергию','power',notReady||transfer<5)+
+      action('boost',w.friendship<18?'Передать силу · Дружба 18':'Передать силу · 20 энергии','gym',notReady||w.friendship<18||p.energy<20)+
+      action('teleport',w.friendship<12?'К напарнику · Дружба 12':'К напарнику','right',wait||!!r.coop||w.friendship<12))+
+      card('Вместе',hint(unavailable?'Нужны два игрока в одном зале вне испытания':'Позовите друга, он подтвердит клавишей Q')+
+      action('marathon','Марафон · +'+n(teamPrize(w,p.zone,'marathon')),'people',unavailable)+
+      action('push',w.unlocked<2?'Толкание · Зал 2':'Толкать платформу · +'+n(teamPrize(w,p.zone,'lift')),'gym',unavailable||w.unlocked<2)+
+      action('union',w.friendship<30?'Объединиться · Дружба 30':w.unionReady>r.now?'Ещё '+Math.ceil((w.unionReady-r.now)/1000)+' с':'Объединиться','star',!close||w.friendship<30||w.unionReady>r.now)+
+      btn('nav:contest','Соревнования','trophy')))+
     hint(awards.map(([lvl,text])=>'Ур. '+lvl+' · '+esc(text)).join('<br>'));
 }
 function pets(p:PlayerState,r:RoomState){
@@ -153,8 +171,9 @@ function book(p:PlayerState,r:RoomState){
     tiles(LIFTABLES.map(x=>{
       if(x.zone>r.world.unlocked)return card('№ '+x.id,icon('lock')+'<small>Откройте зал '+x.zone+'</small>','unknown');
       const preview=objectPreview(p,x.id,r.world);
-      return card(x.name,figure('Вес',n(x.weight)+' кг')+figure('Требуется мощь',x.required)+figure('Награда',preview.reward)+
-        figure('Бонус впервые',preview.firstBonus)+figure('Подъёмов',p.totals.objects[x.id]||0)+figure('Рекорд группы',r.world.teamRecords[x.id]||0)+
+      return card(x.name,figure('Вес',n(x.weight)+' кг')+figure(x.teamOnly?'Мощь команды':'Нужна мощь',x.required)+
+        (x.teamOnly?'':figure('В одиночку',preview.reward))+figure('Вместе · каждому',preview.teamReward)+
+        figure('Бонус впервые',preview.firstBonus)+figure('Подъёмов',p.totals.objects[x.id]||0)+figure('Рекорд · парные повторы',r.world.teamRecords[x.id]||0)+
         '<small>'+x.muscles.map(k=>BONUSES[k]).join(' · ')+'</small>');
     }).join(''),'shelves')
 }
@@ -170,10 +189,10 @@ function gym(p:PlayerState,r:RoomState){
 function contest(p:PlayerState,r:RoomState){
   const w=r.world;
   if(w.unlocked<5)return hint('Выступления откроются в пятом зале. А пока тренируйтесь вместе и попробуйте командный марафон.')+btn('nav:team','К командным действиям','people','slate');
-  return hint(LEAGUES[leagueIndex(w.unlocked)]+' лига. Выступайте вдвоём против трёх команд. Начните с приглашения напарнику.')+
+  return hint(LEAGUES[leagueIndex(w.unlocked)]+' лига. Соберитесь в одном зале. Начните с приглашения напарнику и обгоните три команды.')+
     tiles(CONTESTS.map(x=>card(x.name,'<small>'+x.description+'</small>'+
-      figure('Рекорд команды',w.bestScores[x.id]||0)+
-      action('contest:'+x.id,'Пригласить','people',!!r.coop||!r.players.some(v=>v.id!==p.id&&v.online)))).join(''));
+      figure('Приз каждому',contestPrize(w,p.zone))+figure('Рекорд команды',w.bestScores[x.id]||0)+
+      action('contest:'+x.id,'Пригласить','people',!!r.coop||!r.players.some(v=>v.id!==p.id&&v.online&&v.zone===p.zone)))).join(''));
 }
 export function summary(r:RoomState){
   return hint('Вместе: '+duration(r.world.playTime)+' · Мощь '+n(teamPower(r))+' · Дружба '+r.world.friendship+' · Совместных подъёмов '+r.world.coopLifts)+tiles(
@@ -225,4 +244,3 @@ export function command(args:string[]):GameAction|null{
     default:return null;
   }
 }
-

@@ -5,7 +5,8 @@ import {clamp,effort,roll,safeAmount} from './state'
 import {catchUp,critChance,liftPower,modifiers,objectPreview,preview} from './formulas'
 import {accepted,award,checkQuests,equipmentDrop,friend,grow,income,near,notAllowed,other,syncWindow} from './reward'
 
-export function train(room:RoomState,p:PlayerState,action:Extract<GameAction,{type:'train'|'lift'}>,now:number,paired=false):ActionResult{
+export function train(room:RoomState,p:PlayerState,action:Extract<GameAction,{type:'train'|'lift'}>,now:number,confirmedAt?:number):ActionResult{
+  const paired=confirmedAt!==undefined
   const w=room.world, events:GameEvent[]=[], b=modifiers(p,w,now), partner=other(room,p)
   const ex=action.type==='train'?EXERCISES[action.exerciseId-1]:undefined
   const obj=action.type==='lift'?LIFTABLES[action.objectId-1]:undefined
@@ -30,7 +31,7 @@ export function train(room:RoomState,p:PlayerState,action:Extract<GameAction,{ty
     const matched=queued&&queued.exerciseId===ex.id&&now>=queued.at&&now-queued.at<=1400
       &&Math.hypot(partner.pos.x-queued.x,partner.pos.z-queued.z)<1.8
     if(queued&&matched){
-      const otherResult=train(room,partner,{type:'train',exerciseId:queued.exerciseId,load:queued.load,active:queued.active},queued.at,true)
+      const otherResult=train(room,partner,{type:'train',exerciseId:queued.exerciseId,load:queued.load,active:queued.active},queued.at,now)
       if(!otherResult.ok)return notAllowed('Напарнику нужно повторить попытку')
       events.push(...otherResult.events)
     }else{
@@ -46,7 +47,11 @@ export function train(room:RoomState,p:PlayerState,action:Extract<GameAction,{ty
   const first=!count[key], prev=ex?t.personal[id]??0:p.record
   const record=weight>prev
   const same=p.lastExercise===id&&p.lastObject===objectId
-  const sync=!paired&&!!(partner&&nearby&&partner.lastRep && partner.lastRep>p.lastSync&&partner.lastRep>partner.lastSync && Math.abs(now-partner.lastRep)<=syncWindow(p,partner,w))
+  // A queued partner earns the same timing bonus as the confirming partner. Only the outer
+  // call consumes their timestamps and grants the pair's shared friendship XP.
+  const sync=!!(partner&&nearby&&(paired
+    ? confirmedAt-now<=syncWindow(p,partner,w)
+    : partner.lastRep&&partner.lastRep>p.lastSync&&partner.lastRep>partner.lastSync&&Math.abs(now-partner.lastRep)<=syncWindow(p,partner,w)))
   const aim=effort(now)
   const precise=ex?.mechanic==='rhythm' ? elapsed>=1050&&elapsed<=1450 :
     ex?.mechanic==='sync' ? sync : ex?.mechanic==='move' ? ['walk','run','sprint'].includes(p.anim) : aim>=.35&&aim<=.65
@@ -76,7 +81,7 @@ export function train(room:RoomState,p:PlayerState,action:Extract<GameAction,{ty
   if(critical)t.crits++
   if(perfect)t.perfect++
   if(p.pet)p.pets[p.pet]=safeAmount((p.pets[p.pet]||0)+(w.eventId===13?3:1))
-  if(sync&&partner){
+  if(sync&&partner&&!paired){
     p.lastSync=now; partner.lastSync=partner.lastRep
     t.sync++; partner.totals.sync++
     const coached=p.spec==='coach'||partner.spec==='coach'

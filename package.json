@@ -19,7 +19,9 @@
     "test:prod": "node --import tsx tests/network/production.ts",
     "test:controls": "node --import tsx tests/player-browser.ts",
     "dev:pair": "node --import tsx scripts/dev-pair.ts",
-    "test:world": "node tests/world/render.mjs"
+    "test:world": "node tests/world/render.mjs",
+    "test:long": "node --import tsx tests/network/first-zone.ts",
+    "check:release": "npm run build && npm test && npm run test:prod -- --extended --all-zones --all-contests && npm run test:transport && npm run test:render && npm run test:controls && npm run test:e2e"
   },
   "dependencies": {
     "express": "^5.1.0",

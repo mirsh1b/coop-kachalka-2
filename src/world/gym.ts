@@ -240,4 +240,3 @@ export function statue(m:Form) {
   }
   m.rod([-1.464,3.388,0],[1.464,3.388,0],.076,0xffe6a8)
 }
-

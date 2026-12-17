@@ -1,7 +1,7 @@
 import { PerspectiveCamera, Scene, Vector3 } from 'three'
 import type { Appearance, Anchor, GameAction, GameSettings, Motion, PlayerState, RoomState } from '../../shared/types'
 import { growth, GEAR, movement } from '../../shared/rpg'
-import { layout, stage } from '../../shared/world/layout'
+import { layout, scenery, stage } from '../../shared/world/layout'
 import { Avatar, novice, type Build, type Outfit } from './avatar'
 import { Controls } from './controls'
 import { Movement, nearest, deltaAngle, ease } from './movement'
@@ -11,6 +11,7 @@ import { Props } from './props'
 import { Nameplate } from './nameplate'
 import { Field, Link } from './effects'
 import { Companion } from './companion'
+import { Contact } from './contact'
 
 export interface PlayerHooks {
   move:(motion:Motion)=>void
@@ -35,21 +36,24 @@ class Figure {
   private gearId=''
   private rep=-1
   private age=0
-  private props:Props
+  readonly props:Props
   private label?:Nameplate
   private field:Field
   private companion:Companion
+  private contact:Contact
   private celebration=0
   private shownVictory=false
   private growthTick=-1
   private wasEditing=false
   private lastRecord=0
   cinematic=0
+  contest=false
   exercise?:Anchor
   constructor(scene:Scene,remote:boolean){
     this.props=new Props(scene)
     this.field=new Field(scene)
     this.companion=new Companion(scene)
+    this.contact=new Contact(scene)
     if(remote)this.label=new Nameplate(scene)
     scene.add(this.avatar.root)
   }
@@ -64,6 +68,8 @@ class Figure {
     c.anim=self?.anim??p.anim
     c.exercise=c.lift=0
     c.coop=-1
+    c.relay=false
+    this.contest=false
     c.link=0
     c.load=p.lastLoad||1
     c.sync=p.lastSync?Math.max(0,1-(room.now-p.lastSync)/590):0
@@ -117,6 +123,21 @@ class Figure {
       this.goal.set(slot===0?-1.2:1.2,0,stage.z+(moving?(stage.endZ-stage.z)*team.progress:0))
       facing=slot===0?Math.PI/2:-Math.PI/2
       c.anim=moving&&c.anim==='walk'?'walk':'idle'
+    }else if(room.coop?.kind==='contest'&&room.coop.phase==='active'&&!isMoving(c.anim)){
+      const team=room.coop
+      const n=team.reps[p.id]||0
+      const elapsed=(room.now-(team.lastRep[p.id]||0))/690
+      this.contest=true
+      c.anim='idle'
+      c.phase=Math.min(1,Math.max(0,elapsed))
+      // Demonstrate actual counted attempts, without changing authoritative
+      // coordinates or inventing a second competitive timer.
+      c.load=team.contestId===1?3:2
+      if(team.contestId===3){
+        c.relay=true
+        if(n&&elapsed<1)c.anim='run'
+      }else if(team.contestId===6)c.exercise=[2,5,6][Math.max(0,n-1)%3]
+      else c.exercise=team.contestId===1?6:2
     }else if((station||training===undefined&&animateLast)&&(!isMoving(c.anim)||isLocomotor(primary))){
       // Stay at the station between repetitions, not back at the approach point.
       // Remote actors still use only confirmed server timestamps.
@@ -153,12 +174,13 @@ class Figure {
     this.avatar.root.position.copy(this.pos)
     this.avatar.root.rotation.y=this.yaw
     this.avatar.root.visible=!editing||preview
-    this.avatar.draw(snap?1:dt,time+slot*.49,c,preview?editing:p.look,this.build,preview?undefined:this.gear)
+    this.avatar.draw(snap?1:dt,time+slot*.49,c,preview?editing:p.look,this.build,preview?undefined:this.gear,preview?0:p.level)
+    this.contact.update(this.avatar,c.exercise)
     this.props.update(this.avatar,c)
-    this.field.update(time,room,p,this.pos,this.gear,effects&&!editing)
+    this.field.update(time,room,p,this.pos,this.gear,effects&&!editing,c.anim)
     this.companion.update(dt,time,p,this.pos,this.yaw,slot?1:-1,anchors,cooperative||!!editing||!!this.exercise)
   }
-  dispose(){this.companion.dispose();this.field.dispose();this.label?.dispose();this.props.dispose();this.avatar.dispose()}
+  dispose(){this.contact.dispose();this.companion.dispose();this.field.dispose();this.label?.dispose();this.props.dispose();this.avatar.dispose()}
 }
 export function createPlayers(scene:Scene,camera:PerspectiveCamera,canvas:HTMLCanvasElement,selfId:string,hooks:PlayerHooks){
   const input=new Controls(canvas,()=>hooks.interact())
@@ -169,6 +191,7 @@ export function createPlayers(scene:Scene,camera:PerspectiveCamera,canvas:HTMLCa
   const figures=new Map<string,Figure>()
   let zone=-1,lastAnchor:Anchor|null=null
   let anchors:Anchor[]=[]
+  let collision:ReturnType<typeof scenery>=[]
   let accumulated=0
   let wasTeam=false
   let resetRequested=false
@@ -192,6 +215,7 @@ export function createPlayers(scene:Scene,camera:PerspectiveCamera,canvas:HTMLCa
       if(resetRequested||me.zone!==zone||wasTeam!==busy){
         motor.reset(me.pos.x,me.pos.y,me.pos.z,me.yaw)
         anchors=layout(me.zone)
+        collision=[...anchors,...scenery(me.zone)]
         zone=me.zone
         wasTeam=busy
         resetRequested=false
@@ -211,7 +235,7 @@ export function createPlayers(scene:Scene,camera:PerspectiveCamera,canvas:HTMLCa
         const lane=training?.kind==='exercise'?isLocomotor(Number(training.id)):
           training===undefined&&isLocomotor(me.lastExercise)&&room.now-me.lastRep<1350
         const treadmill=!busy&&lane&&input.z>0&&input.x===0
-        motor.update(dt,input,anchors,busy||treadmill,speed*(input.sprint?teamSprint:1),jump)
+        motor.update(dt,input,collision,busy||treadmill,speed*(input.sprint?teamSprint:1),jump)
         if(treadmill)motor.anim='run'
       }
       if(accumulated>=.05&&(!busy||advancing)){
@@ -225,6 +249,7 @@ export function createPlayers(scene:Scene,camera:PerspectiveCamera,canvas:HTMLCa
         fig.dispose()
         figures.delete(id)
       }
+      const partner=room.players.find(p=>p.id!==selfId&&p.online&&p.zone===zone)
       for(let i=0;i<room.players.length;i++){
         const player=room.players[i]
         if(!player.online||player.zone!==zone)continue
@@ -235,7 +260,8 @@ export function createPlayers(scene:Scene,camera:PerspectiveCamera,canvas:HTMLCa
         if(local&&editing)previewCamera(camera,false)
         else if(local) orbit.follow(dt,input,fig.pos,fig.build.mass,anchors,busy,fig.exercise,
           team?.objectId||0,team?.kind==='carry'||team?.kind==='push',fig.cinematic,
-          ['dance','flex','victory'].includes(fig.cue.anim)?fig.yaw:undefined,shake,team?.progress)
+          fig.contest||['dance','flex','victory','joy'].includes(fig.cue.anim)?fig.yaw:undefined,
+          shake,team?.progress,fig.props.pairCenter,partner?.pos)
       }
       link.update(time,figures.get(room.players[0]?.id)?.pos,figures.get(room.players[1]?.id)?.pos,!editing&&effects&&room.world.unionUntil>room.now)
       for(const player of room.players){
@@ -253,6 +279,7 @@ export function createPlayers(scene:Scene,camera:PerspectiveCamera,canvas:HTMLCa
 
 export function createPreview(scene:Scene,camera:PerspectiveCamera){
   const a=new Avatar(),b=new Avatar(),cue=neutral()
+  const first=new Contact(scene),second=new Contact(scene)
   scene.add(a.root,b.root)
   return {
     update(dt:number,time:number,look:Appearance,friend?:Appearance){
@@ -268,8 +295,9 @@ export function createPreview(scene:Scene,camera:PerspectiveCamera){
         cue.anim=time%10<2.1?'dance':'idle'
         b.draw(dt,time+.78,cue,friend)
       }
+      first.update(a)
+      second.update(b)
     },
-    dispose(){a.dispose();b.dispose()}
+    dispose(){first.dispose();second.dispose();a.dispose();b.dispose()}
   }
 }
-

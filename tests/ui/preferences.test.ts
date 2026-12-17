@@ -22,4 +22,3 @@ describe('Сохранённые настройки и внешность',()=>{
     expect(readLook(JSON.stringify({...look,unrelated:13}))).toEqual(look);
   });
 });
-

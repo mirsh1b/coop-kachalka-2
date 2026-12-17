@@ -35,3 +35,15 @@ export function layout(zone:number):Anchor[] {
   if(config.challenge) result.push({id:String(config.challenge),kind:'coop',x:stage.x,z:stage.z,radius:.86,yaw:0,label:config.goal})
   return result.concat(fixtures.map(a=>({...a})))
 }
+
+// Non-interactive set dressing needs collision but must never win the E prompt.
+// The miniature homes sit between station rows, leaving a through path on both sides.
+export const cityLots=[-1,1].flatMap(d=>[-6.148,-2.131,1.874,5.878].map(z=>({
+  house:{x:d*6.754,z,radius:.603},tree:{x:d*5.849,z:z+.086,radius:.178}
+})))
+
+export function scenery(zone:number):{x:number,z:number,radius:number}[] {
+  if(zone===9)return cityLots.flatMap(l=>[l.house,l.tree])
+  if(zone===3)return Array.from({length:4},(_,j)=>({x:-7.878+j*1.54,z:-10.866,radius:.487}))
+  return []
+}

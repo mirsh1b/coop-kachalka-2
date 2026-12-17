@@ -3,7 +3,7 @@ import type {GameAction,PlayerState} from '../shared/types'
 import {applyAction,createPlayerProgress,createRoomProgress,isGameAction,tick,preview,fmt,growth,movement,
   ZONES,HOME,LIFTABLES,EXERCISES,GEAR,PETS,QUESTS,TALENTS,ACHIEVEMENTS,SPECS,CONTESTS,EVENTS,
   price,gymCost,resetCost,specCost,teamPower,cooperativeRequirement,modifiers,updatePower,breakdown,
-  effectiveStats,standings,leagueIndex,catchUp,petLevel} from '../shared/rpg'
+  effectiveStats,standings,leagueIndex,catchUp,petLevel,objectPreview,contestPrize} from '../shared/rpg'
 import {makePair} from '../scripts/balance/sim'
 import {applyRoomFixture} from './game/fixture'
 
@@ -249,6 +249,36 @@ describe('co-op requires two online humans',()=>{
       }else expect(w.unlocked).toBe(z.id+1)
     }
   })
+  it('pays the encyclopedia value on every first and repeat paired lift, including all 12 gates',()=>{
+    for(const obj of LIFTABLES){
+      const {room,a,b,w,run,start,step}=fixture(obj.zone)
+      for(let attempt=0;attempt<2;attempt++){
+        a.pos.z=b.pos.z=-2
+        const preview=objectPreview(a,obj.id,w)
+        expect(preview.firstBonus).toBe(attempt?0:obj.firstBonus)
+        if(obj.teamOnly)expect(preview.reward).toBe(preview.teamReward)
+        start({type:'invite',objectId:obj.id})
+        const c=room.coop!,events=[]
+        if(c.kind==='carry')a.pos.z=b.pos.z=4
+        for(let i=0;i<30&&c.phase!=='won';i++){
+          events.push(...run(a,{type:'rep'}))
+          if((c.phase as string)==='won')break
+          step(120)
+          events.push(...run(b,{type:'rep'}))
+          step(850)
+        }
+        expect(c.phase,obj.name).toBe('won')
+        expect(w.teamRecords[obj.id]).toBe(Math.min(c.reps[a.id],c.reps[b.id]))
+        for(const player of room.players){
+          const payout=events.filter(e=>e.playerId===player.id&&e.type==='reward'&&e.message.startsWith('Вместе'))
+          expect(payout,obj.name).toHaveLength(1)
+          expect(payout[0].money).toBe(preview.teamReward+preview.firstBonus)
+          expect(player.totals.objects[obj.id]).toBe(attempt+1)
+        }
+        step(8100)
+      }
+    }
+  })
   it('requires the championship and Mars before final gates',()=>{
     const {room,w,a,act}=fixture(5)
     w.championship=false; expect(act(a,{type:'invite',objectId:29}).ok).toBe(false)
@@ -296,20 +326,84 @@ describe('live pair challenges, timing tolerance and support',()=>{
   })
   it('all six competition scoring modes and rival rankings award only once',()=>{
     for(const contest of CONTESTS){
-      const {room,w,a,start,together,step,act}=fixture(5)
+      const {room,w,a,b,start,together,step,act}=fixture(5)
       w.championship=false
+      a.pos.z=b.pos.z=-2
       start({type:'contest',contestId:contest.id})
       const c=room.coop!
+      const prize=contestPrize(w,a.zone),before=w.fund
+      expect(c.kind).toBe(contest.id===4?'carry':contest.id===5?'push':'contest')
+      expect(c.expiresAt-c.startsAt).toBe(contest.id===2?60000:25000)
+      if(c.kind==='carry'||c.kind==='push')a.pos.z=b.pos.z=4
       for(let i=0;i<80&&room.coop===c&&c.phase==='active';i++)together()
       expect(c.phase,contest.name).toBe('won')
       expect(c.scores).toHaveLength(4)
       expect(standings(c)[0]).toMatchObject({own:true,place:1})
       expect(c.scores[0]).toBeGreaterThan(Math.max(...c.scores.slice(1)))
       expect(w.bestScores[contest.id]).toBe(c.scores[0])
+      expect(w.fund-before).toBe(Math.round(prize*.65))
       expect(w.championship).toBe(contest.id===6)
       const n=a.totals.contests
       expect(act(a,{type:'rep'}).ok).toBe(false)
       step(4000);expect(a.totals.contests).toBe(n)
+    }
+  })
+  it('counts exactly the three strongest paired attempts, not button presses',()=>{
+    const {a,b,room,start,run,together,step}=fixture(5)
+    start({type:'contest',contestId:1})
+    const c=room.coop!
+    for(let i=0;i<3;i++){run(a,{type:'rep'});step(950)}
+    expect(c.bestAttempts).toEqual([])
+    for(let i=0;i<3;i++){run(b,{type:'rep'});step(950)}
+    expect(c.bestAttempts).toHaveLength(3)
+    const previous=c.scores[0]
+    for(let i=0;i<7;i++)together()
+    expect(c.bestAttempts).toHaveLength(3)
+    expect(c.scores[0]).toBeGreaterThan(previous)
+    const [max,second,third]=c.bestAttempts!
+    expect(max).toBeGreaterThanOrEqual(second)
+    expect(second).toBeGreaterThanOrEqual(third)
+    expect(c.scores[0]).toEqual(max+second+third)
+    step(c.expiresAt-room.now)
+    expect(c.phase).toBe('won')
+  })
+  it('a relay scores handoffs, not two independent bursts of otherwise equal size',()=>{
+    const {a,b,room,start,run,step}=fixture(5)
+    start({type:'contest',contestId:3})
+    const c=room.coop!
+    for(const p of [a,b])for(let i=0;i<12;i++){run(p,{type:'rep'});step(850)}
+    expect(c.handoffs).toBe(1)
+    expect(c.scores[0]).toBeLessThan(110)
+    step(c.expiresAt-room.now)
+    expect(room.coop).toBeNull()
+    expect(a.totals.contests+b.totals.contests).toBe(0)
+  })
+  it('timed carry and push need both players at the finish even with a winning rep count',()=>{
+    for(const contestId of [4,5]){
+      for(const partnerZ of [-2,3,4]){
+        const {room,w,a,b,start,together,step}=fixture(5)
+        a.pos.z=b.pos.z=-2
+        start({type:'contest',contestId})
+        a.pos.z=4;b.pos.z=partnerZ
+        const c=room.coop!
+        for(let i=0;i<18;i++)together()
+        expect(c.phase).toBe('active')
+        if(partnerZ===-2)expect(c.scores[0]).toBe(0)
+        if(partnerZ===3)expect(standings(c)[0].own).toBe(true)
+        step(c.expiresAt-room.now-1)
+        expect(a.totals.contests).toBe(0)
+        const events=step(1)
+        if(partnerZ===4){
+          expect(c.phase).toBe('won')
+          expect(a.totals.contests).toBe(1)
+          expect(b.totals.contests).toBe(1)
+        }else{
+          expect(events.some(e=>e.message?.includes('финиша'))).toBe(true)
+          expect(room.coop).toBeNull()
+          expect(a.totals.contests+b.totals.contests).toBe(0)
+          expect(w.bestScores[contestId]).toBeFalsy()
+        }
+      }
     }
   })
   it('push requires the full route and marathon counts two different exercises',()=>{
@@ -330,6 +424,26 @@ describe('live pair challenges, timing tolerance and support',()=>{
     expect(room.coop?.phase).toBe('won')
     expect(a.totals.exercises[2]).toBeGreaterThan(0)
     expect(b.totals.exercises[7]).toBeGreaterThan(0)
+  })
+  it('pays the third assist as soon as it happens; retry and the next assist never duplicate it',()=>{
+    const {a,b,w,room,run,act,step}=fixture()
+    const badge=ACHIEVEMENTS.find(q=>q.metric==='assists')!
+    for(let i=1;i<=4;i++){
+      run(b,{type:'train',exerciseId:1})
+      const before=a.money
+      const events=run(a,{type:'assist'})
+      const medals=events.filter(e=>e.type==='achievement'&&e.playerId===a.id&&e.message===badge.name)
+      expect(medals).toHaveLength(i===3?1:0)
+      expect(a.achievements.filter(id=>id===badge.id)).toHaveLength(i>=3?1:0)
+      expect(a.money-before).toBe(10*ZONES[0].income+(i===3?badge.reward:0))
+      const serialized=JSON.stringify(room)
+      expect(act(a,{type:'assist'}).ok).toBe(false)
+      expect(JSON.stringify(room)).toBe(serialized)
+      step(18100)
+    }
+    expect(w.teamReps).toBe(4)
+    expect(a.totals.reps).toBe(0)
+    expect(a.totals.assists).toBe(4)
   })
   it('assists, transfer cooldown, joint power and teleport respect friendship',()=>{
     const {room,a,b,w,act,run,step}=fixture(1)
@@ -394,6 +508,70 @@ describe('edge cases and progression integrity',()=>{
     run(b,{type:'train',exerciseId:17});run(b,{type:'stop'})
     run(a,{type:'train',exerciseId:17})
     expect(w.teamReps).toBe(2)
+  })
+  it('paired machines give both early and late clicks timing credit but award teamwork only once',()=>{
+    for(const exerciseId of [17,18])for(const reverse of [false,true])for(const delay of [200,1200]){
+      const {room,a,b,run,step,w}=fixture(EXERCISES[exerciseId-1].zone)
+      const [early,late]=reverse?[b,a]:[a,b]
+      const input={type:'train',exerciseId,active:true} as const
+      // Ignore unrelated one-time story awards in this narrow accounting assertion.
+      for(const player of room.players)player.quests.completed=QUESTS.map(q=>q.id)
+      run(early,input)
+      expect(early.totals.reps).toBe(0)
+      step(delay)
+      const events=run(late,input).filter(e=>e.type==='train')
+      const inSync=delay===200
+      expect(events.map(e=>e.playerId)).toEqual([early.id,late.id])
+      expect(events.map(e=>e.perfect)).toEqual([inSync,inSync])
+      for(const p of room.players){
+        expect(p.totals.sync).toBe(Number(inSync))
+        expect(p.totals.perfect).toBe(Number(inSync))
+        expect(p.totals.reps).toBe(1)
+        expect(p.pendingSync).toBeNull()
+      }
+      expect(w.friendshipXp).toBe(Number(inSync))
+    }
+  })
+  it('selects eligible events only: no pet festival without a pet or team event while alone',()=>{
+    for(const online of [1,2])for(const pet of [false,true]){
+      const {a,b,w,step}=fixture()
+      b.online=online===2
+      if(pet){a.pet='pet1';a.pets.pet1=0}
+      const seen=new Set<number>()
+      for(let i=0;i<200;i++){
+        w.nextEvent=w.playTime+1
+        const events=step(1)
+        expect(events.filter(e=>e.type==='event')).toHaveLength(1)
+        expect(w.nextEvent-w.playTime).toBeGreaterThanOrEqual(300000)
+        expect(w.nextEvent-w.playTime).toBeLessThanOrEqual(600000)
+        expect(w.eventUntil-w.playTime).toBe(60000)
+        seen.add(w.eventId)
+      }
+      expect(seen.has(13)).toBe(pet)
+      for(const id of [8,14])expect(seen.has(id)).toBe(online===2)
+      expect(seen.size).toBe(15-(pet?0:1)-(online===2?0:2))
+    }
+  })
+  it('rechecks group power at acceptance after a temporary class bonus expires',()=>{
+    const {room,a,b,w,run,act,step}=fixture(3)
+    const z=ZONES[2]
+    for(const p of room.players){
+      p.equipment={};p.pet=null
+      for(const key of ['arms','legs','chest','back','stamina','speed'] as const)p.stats[key]=z.required*.072
+      updatePower(p,w)
+    }
+    run(a,{type:'specialize',spec:'lifter'})
+    expect(teamPower(room)).toBeLessThan(z.required)
+    run(a,{type:'ability'})
+    expect(teamPower(room)).toBeGreaterThan(z.required)
+    run(a,{type:'invite',objectId:z.challenge})
+    step(20100)
+    expect(teamPower(room)).toBeLessThan(z.required)
+    expect(act(b,{type:'accept'}).ok).toBe(false)
+    expect(room.coop?.phase).toBe('invite')
+    expect(w.completed).not.toContain(z.id)
+    run(b,{type:'cancel'})
+    expect(room.coop).toBeNull()
   })
   it('prevents one participant from using the marathon as a free reward button',()=>{
     const {a,b,start,w,act,step}=fixture(1)

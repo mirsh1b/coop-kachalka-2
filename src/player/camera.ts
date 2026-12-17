@@ -34,7 +34,7 @@ export class Orbit {
   private zoom=5
   private initialized=false
   constructor(private camera:PerspectiveCamera){}
-  follow(dt:number,input:Controls,target:Vector3,mass:number,anchors:Anchor[],coop:boolean,exercise?:Anchor,objectId=0,advancing=false,record=0,showcase?:number,shake=true,progress=0){
+  follow(dt:number,input:Controls,target:Vector3,mass:number,anchors:Anchor[],coop:boolean,exercise?:Anchor,objectId=0,advancing=false,record=0,showcase?:number,shake=true,progress=0,pairCenter?:number,partner?:{x:number,z:number}){
     this.goal.copy(target)
     let yaw=input.yaw,pitch=input.pitch,zoom=input.zoom+mass*1.35
     this.goal.y+=1.02+mass*.13
@@ -59,6 +59,24 @@ export class Orbit {
       yaw=exercise.x<0?.85:-.85
       pitch=floor?.45:.18
       if(exercise.z>7) yaw=exercise.x<0?1.33:-1.33
+      // Center paired singles between both athletes. Along the back wall
+      // raise the boom rather than falling into the next station.
+      if(pairCenter!==undefined||exercise.z>7){
+        const rear=exercise.z>7
+        this.goal.x=pairCenter??this.goal.x
+        this.goal.y=floor?.38:high?.97:.72
+        const handheld=id===1||id===2||id===3||id===15||exercise.kind==='lift'
+        if(rear&&!handheld){
+          pitch=.74
+          yaw=.38
+          zoom=4.49
+          this.goal.y=id===14?1.54:.83
+        }else{
+          yaw=exercise.x<-7?.25:exercise.x<0?(exercise.z<0?.45:-.45):-.34
+          pitch=floor?.41:.26
+          zoom=(high?5.83:floor?4.7:4.83)+mass*.52
+        }
+      }
       // Paired equipment needs a view down the middle, including the rear row.
       if(id===17||id===18){
         this.goal.x=exercise.x
@@ -69,14 +87,46 @@ export class Orbit {
         pitch=id===17?.48:.23
         zoom=(id===17?4.6:5.34)+mass*.58
       }
+      if(exercise.kind==='lift'){
+        // Shoot down the gaps between consecutive display stands. A fixed
+        // diagonal would cut through the tournament board and, for the last
+        // orbit row, push the lens inside the athlete.
+        const pickup=Number(exercise.id)
+        const pair=pairCenter!==undefined
+        this.goal.y=pickup<17?.82:1.04
+        pitch=.19
+        zoom=pickup<=8?4.33:pickup<=17?5.04:pickup<=32?5.57:6.11
+        if(exercise.x<7)yaw=-.78
+        else if(exercise.z>7)yaw=-.66
+        else if(exercise.z>2)yaw=-.136
+        else if(pickup>=42&&pickup<=48){
+          // The miniature streets run between the city columns. Look down
+          // an inside avenue rather than straight through a house.
+          yaw=.405
+          pitch=.42
+          zoom=5.28
+        }
+        else if(exercise.z===0)yaw=pair?.33:-1.31
+        else if(exercise.z< -7)yaw=pair?-.43:-1.31
+        else yaw=pair?.31:-.86
+      }
       if(record>0){
-        yaw+=Math.sin(record*Math.PI)*.21
+        yaw+=Math.sin(record*Math.PI)*(exercise.kind==='lift'?.036:.21)
         zoom-=Math.sin(record*Math.PI)*.135
       }
     }else if(showcase!==undefined){
       yaw=showcase+.23
       pitch=.094
       zoom=3.63+mass
+    }else if(partner){
+      // A restrained shoulder offset for nearby pairs keeps nameplates out
+      // of the corner HUD. Keep forward motion and mouse aim unchanged.
+      const dx=partner.x-target.x,dz=partner.z-target.z
+      const u=Math.cos(yaw),v=-Math.sin(yaw)
+      const close=1-MathUtils.smoothstep(dx*dx+dz*dz,9,25)
+      const offset=close*MathUtils.clamp((dx*u+dz*v)*.27,-.63,.63)
+      this.goal.x+=offset*u
+      this.goal.z+=offset*v
     }
     const a=this.initialized?ease(showcase===undefined?10:6.7,dt):1
     this.yaw+=deltaAngle(yaw,this.yaw)*a
@@ -99,4 +149,3 @@ export function previewCamera(camera:PerspectiveCamera,pair:boolean){
   camera.position.set(x,1.15,4+distance)
   camera.lookAt(x,.98,4)
 }
-

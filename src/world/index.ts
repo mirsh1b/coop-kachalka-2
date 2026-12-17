@@ -1,6 +1,6 @@
 import * as T from 'three'
 import type {Anchor,GameSettings,RoomState} from '../../shared/types/index'
-import {Form, TAU, disposeObject, chrome, gold, ink, white} from './art'
+import {Form, TAU, disposeObject, chrome, gold, ink, white, graphite} from './art'
 import {arena, lettering, type Stage} from './architecture'
 import {dumbbell,makeLift} from './lift'
 import {station,deliveryCrate} from './stations'
@@ -8,6 +8,7 @@ import {createRoomProgress,unlockedExercises} from '../../shared/rpg'
 import {climate} from './sky'
 import {createChallenge} from './challenge'
 import {paintGround} from './shading'
+import {serviceStyle} from './services'
 
 function setup(scene:T.Scene,zone:number,anchors:Anchor[],level:number,available?:number[]) {
   const root=new T.Group()
@@ -37,6 +38,7 @@ function setup(scene:T.Scene,zone:number,anchors:Anchor[],level:number,available
 
   const shelf: {model:T.Group,anchor:Anchor,y:number}[]=[]
   const restingBars:{id:number,mesh:T.Mesh}[]=[]
+  const service=serviceStyle(zone)
   const gate=anchors.find(a=>a.kind==='coop')
   const updateStage=createChallenge(root,zone,gate)
   arena(s,zone,level)
@@ -66,9 +68,28 @@ function setup(scene:T.Scene,zone:number,anchors:Anchor[],level:number,available
       root.add(model)
       shelf.push({anchor:a,model,y})
     }
-    if(a.kind==='shop')lettering(root,'МАГАЗИН',a.x,2.435,a.z,1.908,.433,white,0xa43831)
-    if(a.kind==='portal')lettering(root,'КАРТА МИРА',a.x,2.575,a.z+.27,2.16,.504,white,ink)
-    if(a.kind==='contest')lettering(root,'ТУРНИР',a.x,2.315,a.z,1.9,.452,gold,ink)
+    if(a.kind==='shop') {
+      const wall=service.variant==='street'?0xa43831:service.shell
+      const z=service.variant==='street'?a.z:a.z+.254
+      for(const d of [-1,1])s.structure.box(a.x+d*.67,2.117,z,.057,.414,.057,service.trim)
+      s.structure.box(a.x,2.419,z,1.975,.48,.073,service.trim)
+      lettering(root,'МАГАЗИН',a.x,2.419,z,1.908,.433,white,wall,0,.086)
+    }else if(a.kind==='portal') {
+      s.structure.box(a.x,2.575,a.z,2.228,.525,.528,ink)
+      lettering(root,'КАРТА МИРА',a.x,2.575,a.z,2.16,.504,white,ink,0,.547)
+    }else if(a.kind==='contest') {
+      for(const d of [-1,1]){
+        s.structure.box(a.x+d*.814,1.077,a.z-.161,.048,2.129,.071,ink)
+        s.structure.box(a.x+d*.814,.096,a.z-.161,.123,.192,.443,gold)
+      }
+      s.structure.box(a.x,2.315,a.z-.161,1.959,.488,.104,ink)
+      lettering(root,'ТУРНИР',a.x,2.315,a.z-.161,1.9,.452,gold,ink,0,.121)
+    }else if(zone===1&&a.kind==='exercise'&&a.id==='1'){
+      const z=a.z-.168
+      for(const d of [-1,1])s.structure.box(a.x+d*.439,1.091,z,.041,.593,.058,graphite)
+      s.structure.box(a.x,1.407,z,1.09,.319,.071,0x52dcee)
+      lettering(root,'СТАРТ',a.x,1.407,z,1.062,.297,white,0x086079,0,.083)
+    }
   }
   const rotor=new Form()
   for(let i=0;i<6;i++) {
@@ -82,6 +103,9 @@ function setup(scene:T.Scene,zone:number,anchors:Anchor[],level:number,available
     root.add(ring)
     s.animate.push(t=>ring.rotation.z=t*.49)
   }
+  // Animated scenery owns its path transform. Establish a valid first pose
+  // even when low quality or reduced effects disable all subsequent movement.
+  for(const step of s.animate)step(0)
   const floor=s.floor.mesh(false)
   const body=s.structure.mesh()
   const luminous=s.light.mesh(false,false)
@@ -122,10 +146,10 @@ function setup(scene:T.Scene,zone:number,anchors:Anchor[],level:number,available
   }
 }
 
-export function createWorld(scene:T.Scene,zone:number,anchors:Anchor[]) {
-  let level=1
+export function createWorld(scene:T.Scene,zone:number,anchors:Anchor[],initial?:RoomState|null) {
+  let level=zone===0?(initial?.world.gymLevel??1):1
   let config:GameSettings|undefined
-  let current=setup(scene,zone,anchors,level,zone===0?unlockedExercises(0,createRoomProgress()):undefined)
+  let current=setup(scene,zone,anchors,level,zone===0?unlockedExercises(0,initial?.world??createRoomProgress()):undefined)
   return {
     settings(settings:GameSettings) {config=settings;current.settings(settings)},
     update(dt:number,time:number,room:RoomState,training?:Anchor|null) {

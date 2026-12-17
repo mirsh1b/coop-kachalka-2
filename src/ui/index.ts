@@ -27,7 +27,7 @@ export interface UIHooks {
 const load=(key:string):string=>{try{return localStorage.getItem('gog.ui.'+key)||''}catch{return ''}};
 const save=(key:string,text:string)=>{try{localStorage.setItem('gog.ui.'+key,text)}catch{/* private mode */}};
 const inputCode=(v:string)=>v.toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,6);
-const titleStatus=(ms:number)=>icon('net')+(ms<0?'Переподключение…':ms===0?'В сети':ms+' мс');
+const titleStatus=(ms:number)=>icon('net')+(ms<0?'<span class="red">Восстановление…</span>':ms===0?'В сети':ms+' мс');
 function mini(p:PlayerState){
   const a=p.look;
   const hair=['M8 16 6 8 14 2 28 1 36 7 28 12 16 11 10 18Z','M16 11 17 2 24 6 27 1 29 11Z',
@@ -53,8 +53,23 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
   const get=(cls:string)=>root.querySelector<HTMLElement>('.gu-'+cls)!;
   const start=get('home'),hud=get('hud'), overlay=get('overlay'), notices=get('notice');
   const gains=new Rewards(get('gains'),settings);
+  root.classList.toggle('subtle',!settings.effects);
   const previous=new WeakMap<HTMLElement,string>();
-  const paint=(el:HTMLElement,html:string)=>{if(previous.get(el)!==html){el.innerHTML=html;previous.set(el,html)}};
+  const paint=(el:HTMLElement,html:string)=>{
+    if(previous.get(el)===html)return;
+    const active=document.activeElement;
+    const focused=active instanceof HTMLElement&&el.contains(active)?active.dataset:null;
+    el.innerHTML=html;
+    previous.set(el,html);
+    if(focused?.do||focused?.filter){
+      const items=el.querySelectorAll<HTMLElement>('[data-do]:not(:disabled),[data-filter]');
+      for(const item of Array.from(items)){
+        if(focused.do===item.dataset.do&&focused.filter===item.dataset.filter){
+          item.focus({preventScroll:true});break;
+        }
+      }
+    }
+  };
   let filters={...initialFilters};
   const activity=new Activity(a=>hooks.action(a),display,()=>({room,me,near,blocked:blocked()||lag<0}));
   function put(cls:string,html:string){paint(hud.querySelector<HTMLElement>('.gu-'+cls)!,html)}
@@ -63,7 +78,7 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
     if(error)score.cue('error');
     const cached=notices.lastElementChild;
     if(cached?.textContent===message)return;
-    if(notices.childElementCount>3) notices.firstElementChild?.remove();
+    while(notices.childElementCount>=3) notices.firstElementChild?.remove();
     const d=document.createElement('div'); d.className='toast'+(error?' warning':'');d.textContent=message;
     notices.append(d);setTimeout(()=>d.remove(),error?4800:3300);
   }
@@ -115,7 +130,7 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
       <div class="badge">${icon('people')}Дружба · ${w.friendship}</div>`);
     put('energy',powers(room,p));
     const event=EVENTS[w.eventId-1];
-    put('zone',`${icon('map')} ${esc(z.name)} ${event?`<small>${esc(event.name)} · ${Math.ceil(Math.max(0,w.eventUntil-w.playTime)/1000)} с</small>`:''}`);
+    put('zone',`${icon('map')} ${esc(z.name)} ${event?`<small title="${esc(event.description)}">${esc(event.name)} · ${Math.ceil(Math.max(0,w.eventUntil-w.playTime)/1000)} с</small>`:''}`);
     put('goal',objective(room,p,near));
     put('quick',btn('nav:shop','Магазин','shop','square')+btn('nav:inventory','Инвентарь','bag','square')+btn('nav:map','Карта','map','square')+btn('nav:team','Дружба','people','square')+btn('nav:help','Меню','menu','square'));
     put('active',activity.html(room,p,near));activity.connectMeter(hud.querySelector('.gu-active')!);
@@ -141,6 +156,7 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
       <div class="line"><h2 id="modal-heading">ВЫ ПОДНЯЛИ ЗЕМЛЮ!</h2>${btn('back','Закрыть','close','square')}</div>
       <div class="scroll"><p class="sun">Теперь вы официально БОГИ КАЧАЛКИ</p>${summary(room)}</div>
       ${btn('back','Продолжить игру','play','gold')}</section></div>`;
+      overlay.querySelector<HTMLElement>('.finale>.gb')?.focus({preventScroll:true});
       return;
     }
     const item=NAV.find(v=>v[0]===page);
@@ -156,6 +172,8 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
     const menu=overlay.querySelector('nav');
     if(menu){menu.scrollTop=oldTop;menu.querySelector('.picked')?.scrollIntoView({block:'nearest'})}
     refreshPanel();
+    const focus=overlay.querySelector<HTMLElement>('.gnav .picked, .levels .picked, .setting input, .setting select');
+    focus?.focus({preventScroll:true});
   }
   function back(){setPage(panelOrigin);panelOrigin=''}
   function preferences(){
@@ -171,7 +189,7 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
     const select=(k:'style'|'face'|'accessory',label:string,options:string[])=>`<label class="setting line">${label}<select data-option="${k}">${options.map((v,i)=>`<option value="${i}" ${draft[k]===i?'selected':''}>${v}</option>`).join('')}</select></label>`;
     return color('skin','Тон кожи')+color('hair','Цвет волос')+select('style','Причёска',['Квифф','Ирокез','Кудри','Ёжик','Бритая голова'])+select('face','Лицо',['Улыбка','Суровое','Удивление'])+select('accessory','Аксессуар',['Нет','Очки','Повязка','Наушники'])+color('shirt','Футболка')+color('shoes','Кроссовки')+btn('saveLook','Сохранить','tick','gold');
   }
-  function prefChanged(){score.settings(settings);gains.settings(settings);hooks.settings({...settings});save('settings',JSON.stringify(settings))}
+  function prefChanged(){root.classList.toggle('subtle',!settings.effects);score.settings(settings);gains.settings(settings);hooks.settings({...settings});save('settings',JSON.stringify(settings))}
   function submit(){
     nick=nick.trim();
     if(!nick||[...nick].length>18||!/^[\p{L}\p{M}\p{N} _.\-]+$/u.test(nick)){start.querySelector<HTMLInputElement>('[name=name]')?.focus(); notify('Для ника подходят буквы, цифры, пробел и знаки . _ -',true);return}
@@ -240,7 +258,17 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
     }
   },{signal});
   window.addEventListener('keydown',e=>{
-    if(e.repeat||e.ctrlKey||e.altKey||e.metaKey)return;
+    if(e.ctrlKey||e.altKey||e.metaKey)return;
+    if(page&&e.code==='Tab'){
+      const items=Array.from(overlay.querySelectorAll<HTMLElement>('button:not(:disabled),input,select'));
+      const i=items.findIndex(v=>v===document.activeElement);
+      if(i<0||(!e.shiftKey&&i===items.length-1)||(e.shiftKey&&i===0)){
+        e.preventDefault();
+        items[e.shiftKey?items.length-1:0]?.focus();
+      }
+      return;
+    }
+    if(e.repeat)return;
     if(e.code==='Enter'&&!room&&!page&&e.target instanceof HTMLInputElement){e.preventDefault();submit();return}
     if(e.code==='Escape'){
       if(page)back();
@@ -257,6 +285,7 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
   const blocked=()=>!room||!!page||document.activeElement?.matches('input,textarea,select')===true;
   function team(){
     if(!room?.started||!me)return;
+    if(room.coop&&room.coop.phase!=='invite')return;
     if(room.coop?.phase==='invite'){if(room.coop.hostId!==me.id)hooks.action({type:'accept'});else notify('Ждём ответ напарника');return}
     if(near&&(near.kind==='coop'||near.kind==='lift'))hooks.action({type:'invite',objectId:Number(near.id)});
     else setPage('team');
@@ -264,6 +293,7 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
   function interact(){
     if(blocked()||!room||!me)return;
     if(!room.started)return notify('Подтвердите готовность вдвоём');
+    if(room.coop&&room.coop.kind!=='marathon'&&room.coop.phase!=='invite')return;
     if(activity.active){score.cue('rack');activity.stop();return}
     if(!near)return notify('Подойдите ближе к снаряду');
     switch(near.kind){
@@ -280,16 +310,17 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
   },{signal});
   for(const key of ['pointerup','pointercancel'] as const)window.addEventListener(key,e=>activity.release(e.pointerId),{signal});
   window.addEventListener('blur',()=>activity.release(),{signal});
+  document.getElementById('game')?.addEventListener('webglcontextlost',()=>activity.release(),{signal});
   document.addEventListener('visibilitychange',()=>activity.release(),{signal});
   let endAt=0;
-  function leave(){endAt=0;root.classList.remove('playing');hud.classList.remove('cooperating');gains.clear();score.reset();activity.stop(false);room=null;me=mate=undefined;near=null;panelOrigin='';setPage();paint(hud,'');menu();hooks.preview(appearance)}
+  function leave(){endAt=0;notices.replaceChildren();filters={...initialFilters};root.classList.remove('playing');hud.classList.remove('cooperating');gains.clear();score.reset();activity.stop(false);room=null;me=mate=undefined;near=null;panelOrigin='';setPage();paint(hud,'');menu();hooks.preview(appearance)}
   let lastPanelRefresh=0;
   function update(next:RoomState,id:string){
     if(next.coop?.phase==='invite'&&next.coop.hostId!==id&&room?.coop?.phase!=='invite'&&page)notify('Вас зовут! Закройте меню и нажмите Q');
     if(next.world.prestigeVote&&next.world.prestigeVote!==id&&!room?.world.prestigeVote)notify('Напарник предлагает новый круг. Откройте статистику.');
     if(room&&!room.world.won&&next.world.won)endAt=next.now+6200;
     if(endAt&&next.now>=endAt&&next.world.won){endAt=0;panelOrigin='';setPage('victory')}
-    if(room&&room.world.prestige!==next.world.prestige){endAt=0;panelOrigin='';setPage()}
+    if(room&&room.world.prestige!==next.world.prestige){endAt=0;panelOrigin='';filters={...initialFilters};activity.stop(false);setPage()}
     if(room&&me&&!me.spec&&next.world.unlocked>=3){
       const updated=next.players.find(p=>p.id===id);
       if((updated?.level??0)>=15&&(me.level<15||room.world.unlocked<3))notify('Специализация доступна! Выберите её в меню.');
@@ -297,7 +328,7 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
     const first=!room,started=!room?.started&&next.started;
     room=next;me=room.players.find(p=>p.id===id);mate=room.players.find(p=>p.id!==id);
     if(first||started){start.innerHTML='';setPage();if(me)appearance={...me.look}}
-    if(me){activity.sync(next,me);score.update(next,me)}
+    if(me){activity.sync(next,me,lag);score.update(next,me)}
     display();
     if(page&&next.now-lastPanelRefresh>=600){lastPanelRefresh=next.now;refreshPanel()}
   }
@@ -314,8 +345,7 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
     }
   }
   function nearby(anchor:Anchor|null){if(anchor?.id===near?.id&&anchor?.kind===near?.kind)return;near=anchor;activity.moved(near);display()}
-  function dispose(){abort.abort();gains.clear();activity.dispose();root.classList.remove('playing');root.replaceChildren()}
+  function dispose(){abort.abort();gains.clear();activity.dispose();root.classList.remove('playing','subtle');root.replaceChildren()}
   menu(!!code);hooks.settings({...settings});hooks.preview(appearance);
   return {update,nearby,interact,status:notify,events,ping,blocked,dispose,leave,training:()=>activity.target,editing:()=>page==='look'?draft:null};
 }
-
