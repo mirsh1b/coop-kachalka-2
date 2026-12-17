@@ -1,0 +1,37 @@
+import type { Anchor } from '../types/index'
+import { EXERCISES, LIFTABLES, zoneById } from '../rpg/index'
+
+// Keep a clear six metre carry lane between staging and the two player spawns.
+export const stage = {x:0,z:-2,endZ:4} as const
+const trainers = [[-3.6,4],[-8.9,3.8],[-8.9,0],[-8.9,-4],[-8.9,-8.6],[-8.9,8.3],[-5.1,-8.6],[-4.8,8.8]]
+const pedestals = [[7.8,3.6],[8.9,0],[8.9,-4],[8.9,-8.6],[8.9,8.3],[5,-8.6]]
+const fixtures:Anchor[] = [
+  {id:'shop',kind:'shop',x:3.9,z:4,radius:.94,yaw:Math.PI,label:'Магазин'},
+  {id:'portal',kind:'portal',x:0,z:-9,radius:1.04,yaw:0,label:'Карта мира'},
+  {id:'rest',kind:'rest',x:-4.6,z:0,radius:.87,yaw:0,label:'Отдохнуть'},
+  {id:'contest',kind:'contest',x:4.7,z:-4.4,radius:.81,yaw:0,label:'Соревнования'},
+  {id:'pet',kind:'pet',x:4.7,z:.05,radius:.69,yaw:0,label:'Питомцы'},
+  {id:'quest',kind:'quest',x:-4.6,z:-4.4,radius:.85,yaw:0,label:'Задания'},
+  {id:'gym',kind:'gym',x:1.9,z:9.1,radius:.93,yaw:Math.PI,label:'Свой зал'}
+]
+export function layout(zone:number):Anchor[] {
+  const config=zoneById(zone)
+  if(!config) return []
+  const result:Anchor[]=[]
+  for(const [i,id] of config.exercises.entries()){
+    if(!trainers[i]) break
+    const [x,z]=trainers[i]
+    const item=EXERCISES.find(o=>o.id===id)
+    if(item) result.push({kind:'exercise',id:String(id),x,z,radius:id===17||id===18?1.38:i===0?.85:1.02,yaw:0,label:item.name})
+  }
+  let spot=0
+  for(const id of config.objects) {
+    if(id===config.challenge) continue
+    const item=LIFTABLES.find(o=>o.id===id)
+    if(!item||!pedestals[spot]) continue
+    const [x,z]=pedestals[spot++]
+    result.push({kind:'lift',id:String(id),x,z,radius:.89,yaw:0,label:item.name})
+  }
+  if(config.challenge) result.push({id:String(config.challenge),kind:'coop',x:stage.x,z:stage.z,radius:.86,yaw:0,label:config.goal})
+  return result.concat(fixtures.map(a=>({...a})))
+}

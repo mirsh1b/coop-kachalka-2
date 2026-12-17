@@ -1,0 +1,189 @@
+import { Vector3 } from 'three'
+import { ease } from './movement'
+
+export type Cue={
+  anim:string; exercise:number; phase:number; lift:number; coop:number; stride:number
+  load:number; sync:number; link:number
+}
+export const neutral=():Cue=>({anim:'idle',exercise:0,phase:0,lift:0,coop:-1,stride:0,load:1,sync:0,link:0})
+const zero = new Vector3()
+/** Equal length upper/lower limb with pole target. A minor reach stretch keeps
+ * the hand locked to the prop even during a pose transition. */
+export function joint(out:Vector3,start:Vector3,end:Vector3,length:number,x:number,y:number,z:number){
+  const dir=zero.subVectors(end,start)
+  const d=dir.length()
+  if(d>.00001) dir.multiplyScalar(1/d)
+  out.set(x,y,z)
+  out.addScaledVector(dir,-out.dot(dir))
+  if(out.lengthSq()<.0001) out.set(0,0,1).cross(dir)
+  if(out.lengthSq()<.0001) out.set(1,0,0)
+  return out.setLength(Math.sqrt(Math.max(0,length*length-.25*d*d))).addScaledVector(start,.5).addScaledVector(end,.5)
+}
+export class Pose {
+  hip=new Vector3(0,.84,0)
+  pitch=0
+  twist=0
+  roll=0
+  head=0
+  heel=0
+  hands=[new Vector3(-.29,.79,0),new Vector3(.29,.79,0)]
+  feet=[new Vector3(-.105,.105,0),new Vector3(.105,.105,0)]
+  shoulders=[new Vector3(),new Vector3()]
+  hips=[new Vector3(),new Vector3()]
+  blend(goal:Pose,dt:number){
+    const k=ease(19,dt)
+    this.hip.lerp(goal.hip,k)
+    this.pitch+=(goal.pitch-this.pitch)*k
+    this.roll+=(goal.roll-this.roll)*k
+    this.twist+=(goal.twist-this.twist)*k
+    this.head+=(goal.head-this.head)*k
+    this.heel+=(goal.heel-this.heel)*k
+    for(let i=0;i<2;i++){
+      this.hands[i].lerp(goal.hands[i],k)
+      this.feet[i].lerp(goal.feet[i],k)
+    }
+  }
+  set(time:number,cue:Cue,reach:number,stance:number){
+    const {anim,exercise:ex,stride,coop,phase}=cue
+    const walking=anim==='walk', running=anim==='run'||anim==='sprint'||ex===10
+    const moving=walking||running, sprint=anim==='sprint'
+    const wave=Math.sin(stride), breath=Math.sin(time*2.7), bounce=Math.abs(wave)
+    const effort=Math.sin(Math.PI*phase)**2
+    const airborne=anim==='jump', landing=anim==='land', tired=anim==='tired'
+    const dance=anim==='dance', flex=anim==='flex', joy=anim==='victory'
+    this.pitch=running?(sprint?.26:.15):tired?.27:landing?.4:.018*breath
+    this.hip.set(dance?.11*Math.sin(time*7):0,
+      .845+(moving?bounce*.065:breath*.009)+(airborne?.04:landing?-.18:dance?.05*Math.cos(time*14):joy?.14*Math.abs(Math.sin(time*7)):0),0)
+    this.twist=moving?-.17*wave:dance?.44*Math.sin(time*7):.04*breath
+    this.roll=dance?.18*Math.cos(time*7):0
+    this.head=tired?.3+.1*breath:-this.pitch*.62
+    this.heel=0
+    const press=ex===4||ex===17
+    const bent=1-effort
+    for(let i=0;i<2;i++){
+      const sign=i?1:-1,step=sign*wave
+      const foot=this.feet[i],hand=this.hands[i]
+      foot.set(stance*sign,.105,0)
+      hand.set(sign*(reach+.055),.78+breath*.008,.055)
+      if(moving){
+        foot.y+=Math.max(0,Math.cos(stride)*sign)*(running?.225:.106)
+        foot.z=step*(running?.33:.215)
+        hand.set(sign*(reach+.07),1.01-(running?.14:.18)*step, .19-step*(running?.41:.28))
+      } else if(airborne){
+        foot.set(sign*stance,.2+.095*sign,sign*.275)
+        hand.set(sign*(reach+.32),1.36-sign*.32,.23)
+      } else if(landing) hand.set(sign*(reach+.15),.62,.38)
+      else if(flex) hand.set(sign*(reach+.17),1.66+.03*breath,.13)
+      else if(joy) hand.set(sign*(reach+.29),1.89+.10*Math.sin(time*12),.04)
+      else if(dance){
+        hand.set(sign*(reach+.24),1.35+.44*sign*Math.cos(time*7),.2)
+        foot.x*=1.6
+      } else if(tired) hand.set(sign*reach,.815,.26)
+      // Exercise dimensions are shared with the authored station geometry.
+      if(ex>=1&&ex<=3){
+        const angle=.15+2.42*(ex===3&&i?bent:effort)
+        this.pitch=.052-.084*effort
+        hand.set(sign*(reach+.048),1.046-.31*Math.cos(angle),.10+.31*Math.sin(angle))
+      } else if(press){
+        this.hip.set(0,.596,.184)
+        this.pitch=-Math.PI*.5
+        this.head=.1
+        this.twist=0
+        foot.set(sign*(ex===17?.345:.37),.105,.802)
+        hand.set(sign*(ex===17?.397:.406),.872+.374*bent,-.251-bent*.072)
+      } else if(ex===5){
+        this.hip.set(0,.847-.424*effort,-.198*effort)
+        this.pitch=.114+.397*effort
+        this.head=-this.pitch*.7
+        foot.x=sign*(stance+.104)
+        hand.set(sign*(reach+.124),this.hip.y+.52*Math.cos(this.pitch),-.053+this.hip.z+.52*Math.sin(this.pitch))
+      } else if(ex===6){
+        this.hip.set(0,.848-bent*.28,-.176*bent)
+        this.pitch=.067+1.019*bent
+        this.head=-this.pitch*.34
+        foot.x=sign*(stance+.023)
+        hand.set(sign*(reach+.064),.235+.557*effort,.228)
+      } else if(ex===7){
+        this.hip.set(0,.552-.199*effort,-.035)
+        this.pitch=1.187+.284*effort
+        this.head=-.43
+        this.heel=1.1
+        foot.set(sign*stance,.21,-.797)
+        hand.set(sign*(reach+.048),.129,.49)
+      } else if(ex===8){
+        this.hip.set(0,1.144+.449*effort,-.097+.041*effort)
+        this.pitch=-.106+.185*effort
+        this.head=-.184
+        foot.set(sign*stance,.503+.375*effort,-.375)
+        hand.set(sign*.41,2.24,0)
+      } else if(ex===9){
+        this.hip.set(0,1.327-.372*effort,-.134)
+        this.pitch=.27+.24*effort
+        this.head=-.25
+        foot.set(sign*stance,.685-.313*effort,-.371)
+        hand.set(sign*.38,1.28,0)
+      } else if(ex===11){
+        this.hip.set(0,1.001,-.203)
+        this.pitch=.48
+        this.head=-.312
+        foot.set(sign*.171,.355+.161*sign*Math.cos(stride),.101+.161*step)
+        hand.set(sign*.278,1.13,.53)
+      } else if(ex===12){
+        this.hip.set(0,.616,.14)
+        this.pitch=-.352
+        this.head=.19
+        foot.set(sign*.171,.846+.16*effort,.485+.313*effort)
+        hand.set(sign*(reach+.063),.578,.265)
+        this.heel=-.917
+      } else if(ex===13){
+        this.hip.set(0,.596,.19)
+        this.pitch=.082-.219*effort
+        this.head=-.117
+        foot.set(sign*.224,.246,.728)
+        hand.set(sign*.404,1.644-.447*effort,.341)
+      } else if(ex===14){
+        const hop=Math.max(0,effort*1.08-.195)
+        const crouch=.15*Math.sin(phase*Math.PI*3)
+        this.hip.set(0,1.187+hop-crouch,0)
+        this.pitch=.14-.196*effort
+        foot.set(sign*stance,.454+hop,0)
+        hand.set(sign*(reach+.048),1.121+hop-crouch,.105)
+      } else if(ex===15){
+        foot.y+=.138*Math.max(0,Math.cos(stride)*sign)
+        foot.z=step*.24
+        this.hip.y=.808+.045*bounce
+        this.pitch=.078
+        hand.set(sign*(reach+.054),.762+.045*bounce,.035-step*.047)
+      } else if(ex===16){
+        this.hip.set(0,.732-.041*bounce,-1.314)
+        this.pitch=.568
+        this.head=-.392
+        foot.set(sign*(stance+.048),.105+Math.max(0,Math.cos(stride)*sign)*.088,-1.483+.264*step)
+        hand.set(sign*.422,1.131,-.491)
+      } else if(ex===18){
+        this.hip.set(0,.531+.322*effort,0)
+        this.pitch=.318*bent
+        this.head=-.186
+        foot.x+=sign*.042
+        hand.set(sign*.239,.663+1.262*effort,.422)
+      }
+      if(coop>=0){
+        this.pitch=.466-.37*coop
+        this.head=-this.pitch-.155*coop
+        this.hip.y=.58+.295*coop+.029*cue.sync
+        this.hip.z=.136*coop
+        if(moving){
+          foot.x+=sign*.07
+          foot.y+=.103*Math.max(0,Math.cos(stride)*sign)
+        }
+        hand.set(sign*.243,.78+1.25*coop,.58)
+      } else if(cue.lift){
+        this.hip.y=.562+.292*effort
+        this.pitch=.46*bent
+        this.head=-.295
+        hand.set(sign*.205,.551+1.285*effort,.484-.188*effort)
+      }
+    }
+  }
+}
+

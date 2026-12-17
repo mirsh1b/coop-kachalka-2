@@ -1,0 +1,13 @@
+node_modules
+.cache
+.scratch
+.git
+dist*
+saves
+.env*
+*.log
+test-results
+coverage
+playwright-report
+
+**/*.ggsave*

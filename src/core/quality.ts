@@ -1,0 +1,52 @@
+import type { GameSettings } from '../../shared/types'
+
+type Detail = GameSettings['quality']
+const presets = {
+  low: {max: .9, pixels: 1250000, min: .62},
+  medium: {max: 1.25, pixels: 2350000, min: .66},
+  high: {max: 1.7, pixels: 4100000, min: .75},
+}
+
+/** Change resolution only after a sustained change in frame times; never change simulation, camera or UI scale. */
+export class PixelBudget {
+  private used = 0
+  private count = 0
+  private spare = 0
+  private factor = 1
+
+  reset() {
+    this.used = this.spare = this.count = 0
+    this.factor = 1
+  }
+
+  measure(seconds:number): boolean {
+    if (!(seconds > 0) || seconds > 1) return false
+    this.used += seconds
+    this.count++
+    if (this.used < 2.5) return false
+    const ms = this.used * 1000 / this.count
+    this.used = this.count = 0
+    const prev = this.factor
+    if (ms > 24) {
+      this.factor = Math.max(.56, this.factor - (ms > 38 ? .2 : .1))
+      this.spare = 0
+    } else if (ms < 18.5) {
+      if (++this.spare >= 3) {
+        this.factor = Math.min(1, this.factor + .08)
+        this.spare = 0
+      }
+    } else this.spare = 0
+    return Math.abs(prev - this.factor) > .001
+  }
+
+  ratio(level:Detail, width:number, height:number, deviceRatio:number) {
+    const {max, pixels, min} = presets[level]
+    const display = Math.max(.5, Math.min(deviceRatio || 1, max))
+    const budget = Math.sqrt(pixels / Math.max(1, width * height))
+    return Math.min(display, budget, Math.max(min, Math.min(display, budget) * this.factor))
+  }
+}
+
+export function detailSettings(settings:GameSettings): GameSettings {
+  return {...settings, effects: settings.effects && settings.quality !== 'low'}
+}

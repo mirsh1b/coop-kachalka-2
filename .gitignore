@@ -23,3 +23,20 @@ mono_crash.*.json
 *.exe
 # Uncomment if your project does not version PCK files as runtime dependencies.
 # *.pck
+
+# Gym of Gods
+node_modules/
+.cache/
+.scratch/
+dist/
+dist-server/
+saves/
+.env
+.env.*
+!.env.example
+coverage/
+playwright-report/
+test-results/
+*.log
+
+*.ggsave*

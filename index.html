@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#090e1f">
+  <title>Качалка богов • Игра на двоих</title>
+  <link rel="icon" href="/mark.svg" type="image/svg+xml">
+  <style>
+    html,body,#game,#ui{width:100%;height:100%;margin:0;overflow:hidden}
+    html,body { background:#090e1f; color:#f5f8ff; font-family:system-ui,sans-serif }
+    #game,#ui,#veil { position:fixed;inset:0 } #game { display:block;outline:none }
+    #ui,#veil { pointer-events:none }
+    #veil { z-index:9999; background:radial-gradient(ellipse at 50% 70%,#1b2445,#090e1f 75%);display:grid;place-items:center;transition:opacity .32s ease; }
+    #veil[hidden] {display:none} #veil.out {opacity:0}
+    #veil section {width:min(86vw,440px); text-align:center}
+    #veil b{font:1000 italic 30px/.86 system-ui,sans-serif;letter-spacing:-.05em;display:block;margin:10px 0 24px}
+    #veil span {color:#b6c8ed;font:600 14px/1.45 system-ui,sans-serif}
+    #veil button {border:none;border-radius:10px;background:#ffca3b;color:#13162a;font:700 14px system-ui;padding:12px 24px;margin-top:18px;pointer-events:auto;cursor:pointer}
+    #veil img {height:72px;width:72px;animation:pump 1.4s ease-in-out infinite}
+    @keyframes pump {50%{transform:translateY(-8px) rotate(6deg)}}
+    @media(prefers-reduced-motion:reduce){ #veil{transition:none} #veil img{animation:none} }
+  </style>
+</head>
+<body>
+  <canvas id="game" tabindex="0" aria-label="Игровая сцена"></canvas>
+  <div id="ui"></div>
+  <div id="veil" role="status" aria-live="polite">
+    <section>
+      <img src="/mark.svg" alt="">
+      <b>КАЧАЛКА БОГОВ</b>
+      <span id="hint">Загружаем зал…</span>
+      <noscript>Для игры включите JavaScript в браузере.</noscript>
+      <div><button hidden id="reload" type="button">Загрузить ещё раз</button></div>
+    </section>
+  </div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
