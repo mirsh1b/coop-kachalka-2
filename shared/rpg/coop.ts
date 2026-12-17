@@ -192,9 +192,16 @@ export function advanceCoop(room:RoomState,now:number,events:GameEvent[]){
   if(c.kind==='earth'&&c.phase==='active'){
     if(reps<.5||c.sync<3){c.progress=Math.min(.49,reps);return}
     c.phase='divine';room.world.divineSync=true; room.world.unionUntil=now+24000
+    // A long off-beat start must not consume the transformation and victory in one tick.
+    // Count fresh pairs rather than waiting on an artificial animation timer.
+    c.divineStartPairs=paired
+    c.expiresAt=Math.max(c.expiresAt,now+10000)
     events.push({type:'ability',message:'Божественное объединение! Вместе до конца!'})
   }
-  c.progress=Math.min(1,c.phase==='divine'?.5+(reps-.5)*1.3:reps)
+  if(c.phase==='divine'){
+    const fresh=paired-(c.divineStartPairs??0)
+    c.progress=clamp(.5+(reps-.5)*1.3,.5,Math.min(1,.5+.125*fresh))
+  }else c.progress=Math.min(1,reps)
   if(c.progress>=1&&paired>0)finish(room,c,now,events)
 }
 

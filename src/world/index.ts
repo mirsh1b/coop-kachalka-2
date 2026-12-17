@@ -73,7 +73,7 @@ function setup(scene:T.Scene,zone:number,anchors:Anchor[],level:number,available
       const z=service.variant==='street'?a.z:a.z+.254
       for(const d of [-1,1])s.structure.box(a.x+d*.67,2.117,z,.057,.414,.057,service.trim)
       s.structure.box(a.x,2.419,z,1.975,.48,.073,service.trim)
-      lettering(root,'МАГАЗИН',a.x,2.419,z,1.908,.433,white,wall,0,.086)
+      lettering(root,'МАГАЗИН',a.x,2.419,z,1.908,.433,zone===10?ink:white,wall,0,.086)
     }else if(a.kind==='portal') {
       s.structure.box(a.x,2.575,a.z,2.228,.525,.528,ink)
       lettering(root,'КАРТА МИРА',a.x,2.575,a.z,2.16,.504,white,ink,0,.547)

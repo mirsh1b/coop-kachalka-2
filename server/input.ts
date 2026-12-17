@@ -1,5 +1,5 @@
 import type { Appearance, Motion, PlayerState, RoomState, GameAction } from '../shared/types'
-import { movement } from '../shared/rpg'
+import { movement, pushSpeed } from '../shared/rpg'
 import { layout, stage } from '../shared/world/layout'
 
 export const position = (index: number) => ({x:index ? 1 : -1,y:0,z:4})
@@ -64,10 +64,14 @@ export function movePlayer(room:RoomState, player:PlayerState, input:Motion & {z
   if (coop && coop.phase!=='invite' && coop.phase!=='won' && coop.kind!=='marathon' && coop.kind!=='contest' &&
       (coop.phase==='countdown' || (coop.kind!=='push' && coop.kind!=='carry'))) return false
   const clamp = (n:number,min:number,max:number) => Math.min(max,Math.max(min,n))
-  const dx=x-player.pos.x, dz=z-player.pos.z
+  const pushing=coop?.phase==='active' && coop.kind==='push'
+  const dx=pushing?0:x-player.pos.x, dz=z-player.pos.z
   const stats=movement(player,room.world)
   const together=room.players.some(p=>p.id!==player.id && p.online && p.zone===player.zone)
-  const maxStep=Math.min(elapsedMs,420)*.00725*stats.speed*(together?stats.sprint:1)
+  // Both sides of a platform share one speed. Neither personal sprint nor
+  // a faster stream of movement packets can accelerate the team's push.
+  const speed=pushing?pushSpeed(room):7.25*stats.speed*(together?stats.sprint:1)
+  const maxStep=Math.min(elapsedMs,420)*speed/1000
   const factor=Math.min(1,maxStep/(Math.hypot(dx,dz)||1))
   player.pos={
     x:clamp(player.pos.x+dx*factor,-11,11),

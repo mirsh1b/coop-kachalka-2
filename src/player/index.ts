@@ -4,7 +4,7 @@ import { growth, GEAR, movement } from '../../shared/rpg'
 import { layout, scenery, stage } from '../../shared/world/layout'
 import { Avatar, novice, type Build, type Outfit } from './avatar'
 import { Controls } from './controls'
-import { Movement, nearest, deltaAngle, ease } from './movement'
+import { Movement, nearest, deltaAngle, ease, railSpeed } from './movement'
 import { Orbit, previewCamera } from './camera'
 import { neutral } from './pose'
 import { Props } from './props'
@@ -230,7 +230,7 @@ export function createPlayers(scene:Scene,camera:PerspectiveCamera,canvas:HTMLCa
       const editing=hooks.editing?.()
       const training=busy?null:hooks.training?.()
       const advancing=busy&&team?.phase==='active'&&(team.kind==='carry'||team.kind==='push')
-      if(advancing)motor.onRail(dt,input,room.players.indexOf(me),stage.z,stage.endZ,speed)
+      if(advancing)motor.onRail(dt,input,room.players.indexOf(me),stage.z,stage.endZ,railSpeed(room,speed))
       else {
         const lane=training?.kind==='exercise'?isLocomotor(Number(training.id)):
           training===undefined&&isLocomotor(me.lastExercise)&&room.now-me.lastRep<1350

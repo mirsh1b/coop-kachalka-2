@@ -80,9 +80,9 @@ async function act(p:Peer,action:GameAction) {
 }
 const inspect=(p:Peer)=>store.load(p.ticket.code)!.room
 
-async function walk(peers:Peer[],zone:number,from:[number,number][],to:[number,number][]) {
+async function walk(peers:Peer[],zone:number,from:[number,number][],to:[number,number][],step=.55) {
   const length=Math.max(...to.map(([x,z],i)=>Math.hypot(x-from[i][0],z-from[i][1])))
-  const steps=Math.ceil(length/.55)
+  const steps=Math.ceil(length/step)
   for (let k=1;k<=steps;k++) {
     await sleep(100)
     for (const [i,p] of peers.entries()) {
@@ -279,7 +279,8 @@ async function teamTrial(mode:'support'|'contest'|'marathon'|'push', contestId:1
   }
   await sleep(3400)
   if (mode==='push' || physical)
-    await walk(pair,mode==='push'?2:5,[[-1.2,-2],[1.2,-2]],[[-1.2,4],[1.2,4]])
+    await walk(pair,mode==='push'?2:5,[[-1.2,-2],[1.2,-2]],[[-1.2,4],[1.2,4]],
+      inspect(a).coop?.kind==='push'?.3:.55)
   if (mode==='push') {
     await pairs(pair,7)
     console.log('PASS extra: platform push with two clients and distance gate')

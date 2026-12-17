@@ -73,13 +73,14 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
   let filters={...initialFilters};
   const activity=new Activity(a=>hooks.action(a),display,()=>({room,me,near,blocked:blocked()||lag<0}));
   function put(cls:string,html:string){paint(hud.querySelector<HTMLElement>('.gu-'+cls)!,html)}
-  function notify(message:string,error=false){
+  function notify(message:string,error=false,validation=false){
     if(!message)return;
     if(error)score.cue('error');
     const cached=notices.lastElementChild;
     if(cached?.textContent===message)return;
     while(notices.childElementCount>=3) notices.firstElementChild?.remove();
     const d=document.createElement('div'); d.className='toast'+(error?' warning':'');d.textContent=message;
+    if(validation)d.dataset.validation='true';
     notices.append(d);setTimeout(()=>d.remove(),error?4800:3300);
   }
   function menu(join=false){
@@ -191,10 +192,11 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
   }
   function prefChanged(){root.classList.toggle('subtle',!settings.effects);score.settings(settings);gains.settings(settings);hooks.settings({...settings});save('settings',JSON.stringify(settings))}
   function submit(){
+    notices.querySelector('[data-validation]')?.remove();
     nick=nick.trim();
-    if(!nick||[...nick].length>18||!/^[\p{L}\p{M}\p{N} _.\-]+$/u.test(nick)){start.querySelector<HTMLInputElement>('[name=name]')?.focus(); notify('Для ника подходят буквы, цифры, пробел и знаки . _ -',true);return}
+    if(!nick||[...nick].length>18||!/^[\p{L}\p{M}\p{N} _.\-]+$/u.test(nick)){start.querySelector<HTMLInputElement>('[name=name]')?.focus(); notify('Для ника подходят буквы, цифры, пробел и знаки . _ -',true,true);return}
     save('name',nick);
-    if(home==='join'){if(code.length!==6)return notify('Нужно шесть латинских букв или цифр',true);hooks.join(nick,code,appearance)}
+    if(home==='join'){if(code.length!==6)return notify('Нужно шесть латинских букв или цифр',true,true);hooks.join(nick,code,appearance)}
     else hooks.create(nick,appearance);
   }
   async function copy(value:string){

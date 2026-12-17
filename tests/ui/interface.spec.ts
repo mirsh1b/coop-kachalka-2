@@ -9,22 +9,24 @@ test.use({
   deviceScaleFactor:process.env.CHROMIUM_PATH ? .5 : 1,
 });
 
-test('Все разделы помещаются на трёх настольных разрешениях', async({context,page})=>{
-  const fixture=createFixture(3);
-  const errors:string[]=[];
-  let server:Awaited<ReturnType<typeof makeServer>>|undefined;
-  try {
-    server=await makeServer({saveDir:fixture.saveDir});
-    const port=await server.listen(0,'127.0.0.1');
-    await context.addInitScript(seedBrowser,fixture.tickets[0]);
-    await context.addInitScript(()=>localStorage.setItem('gog.ui.settings',JSON.stringify({quality:'low'})));
-    page.on('pageerror',e=>errors.push(e.message));
-    page.on('response',r=>{if(r.status()>=400)errors.push(new URL(r.url()).pathname+': '+r.status())});
-    await page.goto('http://127.0.0.1:'+port);
-    await page.locator('[data-do="resume"]').click();
-    await expect(page.locator('.gu-profile')).toBeVisible({timeout:15000});
-    for(const [width,height] of [[1366,768],[1920,1080],[2560,1440]]) {
-      if(page.viewportSize()?.width!==width)await page.setViewportSize({width,height});
+for(const [width,height] of [[1366,768],[1920,1080],[2560,1440]]) {
+  // Each test receives a fresh browser context, server and isolated save. Set the real
+  // viewport before the WebGL context is born to avoid carrying prior GPU allocations.
+  test(`Все разделы помещаются на ${width}×${height}`, async({context,page})=>{
+    const fixture=createFixture(3);
+    const errors:string[]=[];
+    let server:Awaited<ReturnType<typeof makeServer>>|undefined;
+    try {
+      await page.setViewportSize({width,height});
+      server=await makeServer({saveDir:fixture.saveDir});
+      const port=await server.listen(0,'127.0.0.1');
+      await context.addInitScript(seedBrowser,fixture.tickets[0]);
+      await context.addInitScript(()=>localStorage.setItem('gog.ui.settings',JSON.stringify({quality:'low'})));
+      page.on('pageerror',e=>errors.push(e.message));
+      page.on('response',r=>{if(r.status()>=400)errors.push(new URL(r.url()).pathname+': '+r.status())});
+      await page.goto('http://127.0.0.1:'+port);
+      await page.locator('[data-do="resume"]').click();
+      await expect(page.locator('.gu-profile')).toBeVisible({timeout:15000});
       await expect(page.locator('#veil')).toBeHidden({timeout:15000});
       const boxes=await page.locator('.gu-hud > .glass, .gu-quick, .gu-active > .glass').evaluateAll(nodes=>
         nodes.filter(el=>el.clientWidth).map(el=>{
@@ -53,10 +55,10 @@ test('Все разделы помещаются на трёх настольн�
       }
       await page.keyboard.press('Escape');
       await expect(page.locator('.gu-profile')).toBeVisible();
+      expect(errors).toEqual([]);
+    } finally {
+      await page.close().catch(()=>{});
+      try {await server?.close()} finally {fixture.cleanup()}
     }
-    expect(errors).toEqual([]);
-  } finally {
-    await page.close().catch(()=>{});
-    try {await server?.close()} finally {fixture.cleanup()}
-  }
-});
+  });
+}

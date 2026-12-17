@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { PerspectiveCamera, Scene, Vector3, type InstancedMesh } from 'three'
 import { Field, Link } from '../src/player/effects'
-import { createPlayerProgress, createRoomProgress } from '../shared/rpg'
+import { createPlayerProgress, createRoomProgress, pushSpeed, ZONES } from '../shared/rpg'
 import type { PlayerState, RoomState } from '../shared/types'
 import { Avatar, novice } from '../src/player/avatar'
 import { boom, Orbit } from '../src/player/camera'
@@ -10,7 +10,7 @@ import { Contact } from '../src/player/contact'
 import { Companion } from '../src/player/companion'
 import { Props } from '../src/player/props'
 import type { Controls } from '../src/player/controls'
-import { Movement, nearest, slide } from '../src/player/movement'
+import { Movement, nearest, slide, railSpeed } from '../src/player/movement'
 import { joint, neutral } from '../src/player/pose'
 
 const look={skin:'#f9a667',hair:'#392336',shirt:'#7434ef',shoes:'#faf7e6',style:0,face:0,accessory:0}
@@ -65,14 +65,40 @@ describe('player movement and camera',()=>{
       const keys=mockInput()
       Object.assign(keys,{x:1,z:1,yaw:Math.PI/2})
       motor.reset(0,0,-2,0)
-      for(let j=0;j<90;j++)motor.onRail(.02,keys,slot,-2,4,1)
+      for(let j=0;j<90;j++)motor.onRail(.02,keys,slot,-2,4,4.2)
       expect(motor.pos.z).toBe(4)
       expect(motor.pos.x).toBe(slot?1.2:-1.2)
       expect(motor.yaw).toBe(slot?-Math.PI/2:Math.PI/2)
       Object.assign(keys,{z:-1,blocked:true})
-      motor.onRail(.1,keys,slot,-2,4,1.5)
+      motor.onRail(.1,keys,slot,-2,4,6.3)
       expect(motor.pos.z).toBe(4)
     }
+  })
+  it('uses the same team power for both push lanes but keeps individual carry speeds',()=>{
+    const players=[.75,.25].map(share=>({...createPlayerProgress(),online:true,power:ZONES[2].required*share}))
+    const room={players,world:createRoomProgress(),coop:{kind:'push',zone:3}} as RoomState
+    const keys=mockInput()
+    Object.assign(keys,{z:1})
+    const speed=pushSpeed(room)
+    for(const hz of [15,30,60,144]){
+      for(const slot of [0,1]){
+        const motor=new Movement()
+        const personal=slot?1.5:1
+        motor.reset(0,0,-2,0)
+        let frames=0
+        while(motor.pos.z<4&&frames<3*hz){
+          motor.onRail(1/hz,keys,slot,-2,4,railSpeed(room,personal))
+          frames++
+        }
+        expect(motor.pos.z).toBe(4)
+        expect(Math.abs(frames/hz-6/speed)).toBeLessThanOrEqual(1/hz+1e-8)
+      }
+    }
+    players[0].power*=3
+    expect(railSpeed(room,1)).toBeGreaterThan(speed)
+    room.coop!.kind='carry'
+    expect(railSpeed(room,1)).toBeCloseTo(4.2)
+    expect(railSpeed(room,1.5)).toBeCloseTo(6.3)
   })
   it('separates coincident colliders and selects edge distance, not just center',()=>{
     const p=new Vector3()

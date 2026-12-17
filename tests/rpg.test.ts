@@ -3,7 +3,7 @@ import type {GameAction,PlayerState} from '../shared/types'
 import {applyAction,createPlayerProgress,createRoomProgress,isGameAction,tick,preview,fmt,growth,movement,
   ZONES,HOME,LIFTABLES,EXERCISES,GEAR,PETS,QUESTS,TALENTS,ACHIEVEMENTS,SPECS,CONTESTS,EVENTS,
   price,gymCost,resetCost,specCost,teamPower,cooperativeRequirement,modifiers,updatePower,breakdown,
-  effectiveStats,standings,leagueIndex,catchUp,petLevel,objectPreview,contestPrize} from '../shared/rpg'
+  effectiveStats,standings,leagueIndex,catchUp,petLevel,objectPreview,contestPrize,pushSpeed} from '../shared/rpg'
 import {makePair} from '../scripts/balance/sim'
 import {applyRoomFixture} from './game/fixture'
 
@@ -324,6 +324,31 @@ describe('live pair challenges, timing tolerance and support',()=>{
     expect(w.won).toBe(true)
     expect(w.divineSync).toBe(true)
   })
+  it('does not skip the divine effort after many off-beat pairs and three late synchronized ones',()=>{
+    const {room,w,a,b,start,run,step,together}=fixture(12)
+    start({type:'invite',objectId:60})
+    const c=room.coop!
+    for(let i=0;i<14;i++){
+      run(a,{type:'rep'});step(1100);run(b,{type:'rep'});step(1100)
+    }
+    expect(c.sync).toBe(0)
+    expect(c.phase).toBe('active')
+    expect(c.progress).toBeLessThan(.5)
+    step(c.expiresAt-room.now-4000)
+    for(let i=0;i<3;i++)together()
+    expect(c.phase).toBe('divine')
+    expect(c.progress).toBe(.5)
+    expect(w.won).toBe(false)
+    for(let i=0;i<3;i++){
+      together()
+      expect(c.phase).toBe('divine')
+      expect(w.won).toBe(false)
+    }
+    for(let i=0;i<5&&room.coop?.phase!=='won';i++)together()
+    expect(c.phase).toBe('won')
+    expect(w.won).toBe(true)
+    expect(w.completed.filter(id=>id===12)).toHaveLength(1)
+  })
   it('all six competition scoring modes and rival rankings award only once',()=>{
     for(const contest of CONTESTS){
       const {room,w,a,b,start,together,step,act}=fixture(5)
@@ -404,6 +429,29 @@ describe('live pair challenges, timing tolerance and support',()=>{
           expect(w.bestScores[contestId]).toBeFalsy()
         }
       }
+    }
+  })
+  it('both athletes contribute to a smooth, bounded push speed in every hall and competition 5',()=>{
+    for(const z of ZONES.slice(1)){
+      const {room,a,b,w,start}=fixture(z.id)
+      w.friendship=1
+      start(z.id>=5?{type:'contest',contestId:5}:{type:'push'})
+      expect(room.coop?.kind).toBe('push')
+      let previous=0
+      for(const ratio of [.001,.05,.1,.25,.5,1,1.5,2,10,100]){
+        a.power=z.required*ratio*.1;b.power=z.required*ratio*.9
+        const speed=pushSpeed(room)
+        expect(speed).toBeGreaterThan(previous)
+        expect(speed).toBeGreaterThanOrEqual(3.4)
+        expect(speed).toBeLessThanOrEqual(5.8)
+        expect(6/speed).toBeLessThan(2)
+        if(ratio===1)expect(speed).toBeCloseTo(4.6)
+        const swap=a.power;a.power=b.power;b.power=swap
+        expect(pushSpeed(room)).toBeCloseTo(speed)
+        previous=speed
+      }
+      a.power=b.power=1e32
+      expect(pushSpeed(room)).toBeLessThanOrEqual(5.8)
     }
   })
   it('push requires the full route and marathon counts two different exercises',()=>{

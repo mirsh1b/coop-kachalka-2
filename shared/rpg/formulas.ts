@@ -28,6 +28,14 @@ export const gymCost=(w:RpgWorld)=>w.gymLevel>=10 ? 0 : (1000+120*w.gymLevel)*ZO
 export const teamPower=(room:RoomState)=>room.players.reduce((n,p)=>n+(p.online?p.power:0),0)
   *(1+(room.world.friendship>=28?.1:0)+(room.world.unionUntil>room.now?.12:0))
 export const requirement=(room:RoomState)=>ZONES[room.world.unlocked-1].required
+/** Metres per second on the shared push rail (including tournament 5). A smooth, bounded
+ * response keeps the six-metre course feasible for new pairs and stable in late-game halls. */
+export function pushSpeed(room:RoomState) {
+  const zone=room.coop?.zone||room.world.unlocked
+  const required=ZONES[zone-1]?.required??requirement(room)
+  const power=clamp(teamPower(room),0,1e34)
+  return 3.4+2.4*(power/(power+required))
+}
 export const challengeHint=(room:RoomState)=>{
   const w=room.world
   if(w.won)return 'Земля поднята • свободная игра'

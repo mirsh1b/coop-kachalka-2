@@ -1,5 +1,7 @@
 import { Vector3 } from 'three'
 import type { Controls } from './controls'
+import { pushSpeed } from '../../shared/rpg'
+import type { RoomState } from '../../shared/types'
 
 interface Circle {x:number; z:number; radius:number}
 export const ease = (rate:number,dt:number) => -Math.expm1(-rate*dt)
@@ -30,6 +32,11 @@ export function nearest<T extends Circle>(position:Vector3, anchors:readonly T[]
   }
   return found
 }
+/** Pushing is one team effort in metres per second. A carry still tests
+ * each runner's pace separately, so a faster partner can outrun the other. */
+export function railSpeed(room:RoomState,personal:number) {
+  return room.coop?.kind==='push'?pushSpeed(room):4.2*personal
+}
 export class Movement {
   readonly pos=new Vector3()
   readonly velocity=new Vector3()
@@ -49,9 +56,9 @@ export class Movement {
   }
   /** Both players face inward on a shared rail. W or Up follows the lane
    * regardless of the free camera heading retained before the challenge. */
-  onRail(dt:number,input:Controls,slot:number,start:number,end:number,speedScale:number){
+  onRail(dt:number,input:Controls,slot:number,start:number,end:number,metersPerSecond:number){
     const forward=input.blocked?0:Math.min(1,Math.max(-1,input.z))
-    this.pos.z=Math.max(start,Math.min(end,this.pos.z+4.2*dt*speedScale*forward))
+    this.pos.z=Math.max(start,Math.min(end,this.pos.z+dt*metersPerSecond*forward))
     this.pos.x=slot===0?-1.2:1.2
     this.pos.y=0
     this.yaw=slot===0?Math.PI/2:-Math.PI/2

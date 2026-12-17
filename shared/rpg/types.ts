@@ -61,6 +61,7 @@ export interface CoopActionState {
   origins:Record<string,{x:number;z:number}>
   /** Ephemeral tournament details; bestAttempts uses the same score units as scores[]. */
   bestAttempts?:number[]; handoffs?:number; baton?:string
+  divineStartPairs?:number
 }
 export type GameAction =
   | {type:'train'; exerciseId:number; load?:1|2|3; active?:boolean}

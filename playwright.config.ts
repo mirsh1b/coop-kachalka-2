@@ -15,6 +15,13 @@ export default defineConfig({
     baseURL: process.env.BASE_URL ?? 'http://127.0.0.1:3100',
     viewport: {width:1366, height:768},
     trace: process.env.CHROMIUM_PATH ? 'off' : 'retain-on-failure',
-    launchOptions: { ignoreDefaultArgs:process.env.CHROMIUM_PATH ? ['--disable-dev-shm-usage'] : undefined, executablePath: process.env.CHROMIUM_PATH, args: process.env.CHROMIUM_PATH ? ['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader'] : undefined },
+    launchOptions: process.env.CHROMIUM_PATH ? {
+      executablePath:process.env.CHROMIUM_PATH,
+      ignoreDefaultArgs:['--disable-dev-shm-usage'],
+      // Keep genuine WebGL rendering; composite the 2-D HUD separately to avoid
+      // exhausting the software GPU process at the upper desktop resolution.
+      args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader',
+        '--disable-accelerated-2d-canvas','--disable-gpu-rasterization'],
+    } : undefined,
   }
 })
