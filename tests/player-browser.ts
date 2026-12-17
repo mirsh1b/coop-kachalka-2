@@ -118,7 +118,9 @@ try{
   console.log('PASS E, hold, repeated water curls, release')
   // Reposition on the lane freely before requesting a two-person carry.
   await k.down('w')
-  await until(()=>poses.at(-1)!.pos.z<-.96,'walk to stage')
+  // At z=-.96 and x≈-2.41 the rest bench still wins the nearest-anchor
+  // election. Walk past it by geometry instead of relying on render overshoot.
+  await until(()=>poses.at(-1)!.pos.z< -1.65,'walk past the bench to the stage')
   await k.up('w')
   await until(()=>poses.at(-1)?.anim==='idle','stop at stage')
   for(let j=0;j<12;j++){movePartner(4-(j+1)*.47);await sleep(88)}

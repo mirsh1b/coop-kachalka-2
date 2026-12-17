@@ -1,7 +1,7 @@
 import {describe,it,expect} from 'vitest'
 import type {GameAction,RoomState} from '../shared/types'
 import {applyAction,breakdown,createPlayerProgress,createRoomProgress,effectiveStats,GEAR,EVENTS,liftPower,
-  modifiers,objectPreview,PETS,petBonus,price,preview,questReward,QUESTS,salePrice,SPECS,TALENTS,tick,updatePower} from '../shared/rpg'
+  modifiers,objectPreview,PETS,petBonus,price,preview,questReward,QUESTS,restRecoveryPerSecond,salePrice,SPECS,TALENTS,tick,updatePower} from '../shared/rpg'
 import {makePair} from '../scripts/balance/sim'
 import {command,initialFilters,renderPage} from '../src/ui/panels'
 import {n} from '../src/ui/kit'
@@ -72,9 +72,10 @@ describe('restored saves: UI-to-game economy parity',()=>{
   })
   it('each pet can level up and leave; activated modifier agrees with its card',()=>{
     for(const pet of PETS){
-      const {a,w,run,page}=restored()
+      const {room,a,w,run,page}=restored()
       const net=a.money-a.totals.earned
-      expect(page('pets')).toContain('do:pet:'+pet.id)
+      expect(page('pets')).toContain('pets:catalog')
+      expect(renderPage('pets',a,room,{...initialFilters,pets:'catalog'})).toContain('do:pet:'+pet.id)
       run('do:pet:'+pet.id)
       expect(a.money-a.totals.earned).toBe(net-pet.price)
       a.pets[pet.id]=1000
@@ -87,15 +88,23 @@ describe('restored saves: UI-to-game economy parity',()=>{
   })
   it('class-specific active abilities, cooldown and exact profile totals',()=>{
     for(const spec of SPECS){
-      const {a,w,run,page,time}=restored()
+      const {a,w,run,room,time}=restored()
       run('do:specialize:'+spec.id)
       const boost={athlete:'tempo',lifter:'power',builder:'strength',runner:'endurance',lucky:'economy',coach:'coop'} as const
       const key=boost[spec.id],before=modifiers(a,w)(key)
       run('do:ability')
       time(200)
       expect(modifiers(a,w)(key)).toBeGreaterThan(before)
-      const stats=effectiveStats(a,w),html=page('profile')
-      for(const value of [a.power,stats.recovery,stats.luck*100,stats.critChance*100,stats.critMultiplier,stats.multiplier])
+      const stats=effectiveStats(a,w)
+      // The new menu keeps the old detail panel behind «Разбор бонусов»;
+      // its visible recovery value is now the deliberate seated rate.
+      const html=renderPage('profile',a,room,{...initialFilters,progressDetail:true})
+      const rest=n(restRecoveryPerSecond(a,w,room.now))+' энергии/с'
+      expect(html).toContain('progress-details')
+      expect(html,spec.id+' seated recovery').toContain(rest)
+      const personal=renderPage('profile',a,room,{...initialFilters,progress:'personal'})
+      expect(personal,spec.id+' personal recovery').toContain(rest)
+      for(const value of [a.power,stats.luck*100,stats.critChance*100,stats.critMultiplier,stats.multiplier])
         expect(html.includes(n(value)),spec.name+' '+value).toBe(true)
       expect(breakdown(a,w).find(r=>r.key==='power')?.total).toBe(a.power)
       for(let i=0;i<5;i++)time(4500)
@@ -137,7 +146,9 @@ describe('server time and all 15 positive events',()=>{
         case 11:expect(price(a,GEAR[0],w)).toBe(GEAR[0].price*.75);break
         case 12:
           a.energy=10;time(1000)
-          expect(a.energy).toBeCloseTo(10+2*a.stats.recovery)
+          expect(a.energy).toBe(10)
+          a.pos={x:-3.1,y:0,z:0};run({type:'rest'});time(500)
+          expect(a.energy).toBeCloseTo(10+a.stats.recovery*7.5)
           break
         case 13:
           a.pet='pet1';a.pets.pet1=0

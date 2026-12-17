@@ -4,7 +4,8 @@ import {SPECS,gearById} from './content'
 import {ZONES} from './catalog'
 import {createPlayerProgress,createRoomProgress,roll} from './state'
 import {accepted,award,checkQuests,friend,near,notAllowed,other} from './reward'
-import {updatePower} from './formulas'
+import {REST_ASSIST_MS,updatePower} from './formulas'
+import {leftRest} from '../world/rest'
 
 /** Prestige is an explicit two-person vote; disconnect and room reset clear the vote at the server. */
 function prestige(room:RoomState,p:PlayerState,now:number) {
@@ -20,7 +21,7 @@ function prestige(room:RoomState,p:PlayerState,now:number) {
   for(const v of room.players){
     const inventory=v.inventory.filter(id=>['aura','trail','accessory'].includes(gearById.get(id)?.slot??''))
     const achievements=v.achievements
-    Object.assign(v,createPlayerProgress(),{inventory,achievements,zone:1,title:'Возвращение • '+prestige})
+    Object.assign(v,createPlayerProgress(),{inventory,achievements,cardioMs:v.cardioMs??0,energy:Math.min(v.energy,100),zone:1,title:'Возвращение • '+prestige})
   }
   return accepted({type:'prestige',message:'Новая игра+ • круг '+prestige})
 }
@@ -63,7 +64,7 @@ export function support(room:RoomState,p:PlayerState,action:GameAction,now:numbe
   if(action.type==='assist'){
     if(now-v.lastRep>4500||v.lastRep===0||!v.lastExercise)return notAllowed('Страхуйте во время подхода друга')
     if(p.energy<4)return notAllowed('Восстановите силы')
-    p.energy-=4;v.energy=Math.min(v.maxEnergy,v.energy+(w.friendship>=5?20:12))
+    p.energy-=4
     v.boostedUntil=now+(w.friendship>=5?15000:10000)
     p.totals.assists++; p.supportReady=now+18000
     const grant=ZONES[(p.zone||w.unlocked)-1].income*10
@@ -80,11 +81,13 @@ export function support(room:RoomState,p:PlayerState,action:GameAction,now:numbe
     friend(w,3,events)
     events.push({type:'ability',message:'Передача силы • 30 секунд'})
   }else if(action.type==='share'){
-    const amount=Math.min(25,Math.floor(p.energy),Math.floor(v.maxEnergy-v.energy))
-    if(amount<5)return notAllowed('Передавать пока нечего')
-    p.energy-=amount;v.energy+=amount;p.supportReady=now+15000
+    if(!v.resting||v.resting.interrupted||leftRest(v.pos,v.resting)||v.energy>=v.maxEnergy)
+      return notAllowed('Напарник сначала должен начать отдых')
+    if((v.restAssistUntil??0)>now)return notAllowed('Напарнику уже помогают отдохнуть')
+    if(p.energy<4)return notAllowed('Для помощи нужно 4 энергии')
+    p.energy-=4;v.restAssistFrom=now;v.restAssistUntil=now+REST_ASSIST_MS;p.supportReady=now+20000
     friend(w,2,events)
-    events.push({type:'ability',message:p.name+' передаёт '+amount+' энергии'})
+    events.push({type:'ability',message:p.name+' помогает отдохнуть • быстрее на 25% в течение 4 с'})
   }else return notAllowed('Неизвестная способность')
   return accepted(...events)
 }

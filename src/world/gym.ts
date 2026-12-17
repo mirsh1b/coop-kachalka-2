@@ -2,6 +2,7 @@ import type {Stage} from './architecture'
 import {lettering} from './architecture'
 import {Form,PI,TAU,graphite,ink,white,gold,blue,chrome,red,mint,type Tint} from './art'
 import {flatBlock,tower} from './landmarks'
+import {courtyardDetails} from './street-kit'
 import {bench,cup,machine} from './stations'
 
 export function court(f:Form,primary:Tint,secondary:Tint,trim:Tint,style:'planks'|'tiles'|'track'|'smooth'='tiles') {
@@ -25,8 +26,18 @@ export function court(f:Form,primary:Tint,secondary:Tint,trim:Tint,style:'planks
   }
 }
 
-export function tree(m:Form,k=1) {
+export function tree(m:Form,k=1,kind=0) {
   m.at(0,0,0,b=>{
+    if(kind===1||kind===3){
+      const poplar=kind===1,trunk=poplar?0x796448:0xc2bba3
+      b.cyl(0,1.19,0,.106,2.38,trunk,.07,7)
+      for(const d of [-1,1])b.rod([0,1.36,0],[d*.41,2.15,.07],.058,trunk,6)
+      const cols=poplar?[0x537650,0x6a8856,0x76935b]:[0x71884c,0x8a9e53,0x9da85c]
+      b.ball(0,2.87,0,poplar?1.31:1.75,poplar?3.37:2.41,1.58,cols[0],1)
+      for(const d of [-1,1])b.ball(d*.42,2.39+d*.26,.15,1.16,1.69,1.24,cols[d<0?1:2],1)
+      if(!poplar)for(const y of [.46,.81,1.27])b.box(0,y,.088,.09,.028,.016,0x615e56)
+      return
+    }
     b.cyl(0,1.022,0,.18,2.044,0x71442d,.127,8)
     b.rod([0,1.128,0],[.648,1.736,.171],.081,0x734522,5)
     b.ball(0,2.775,0,2.294,2.407,2.294,0x489e4f,1)
@@ -82,11 +93,14 @@ export function yard(s:Stage) {
       }
       b.rod([-11.85,1.97,-12.02],[11.85,1.97,-12.02],.051,0x23535c)
       for(const d of [-1,1]){
-        b.at(d*12.296,-.04,-30.127,t=>flatBlock(t,7+i%3,[0xd6ac87,0xffca94,0xebe4ca,0xdac6bd][i],i%2?0xb75c47:0x4c879d,true),0,3.632)
+        b.at(d*12.296,-.04,-30.127,t=>flatBlock(t,6+(i+(d<0?2:0))%4,[0xd6ac87,0xe4c49e,0xebe4ca,0xdac6bd][i],i%2?0xa57563:0x5b8589,true,i*2+(d>0?1:0)),0,3.632)
       }
     },a)
     m.at(0,0,0,b=>{
-      for(let j=0;j<5;j++)b.at(-14+j*6.86,0,-16.3-(j%2)*2,t=>tree(t,1.149+(i*j%3)*.233))
+      for(let j=0;j<5;j++){
+        const kind=(i*3+j)%4
+        b.at(-14+j*6.86,0,-16.3-(j%2)*2,t=>tree(t,.92+(i*3+j*5)%4*.22,kind),i*.75+j*.82)
+      }
       for(const d of [-1,1])b.at(d*5.753,0,-12.851,t=>bench(t,true),PI/2,1.387)
     },a)
   }
@@ -95,6 +109,7 @@ export function yard(s:Stage) {
     for(let k=0;k<4;k++)m.cyl(x+k*.93-1.397,1.46,-14.327,.09,2.92,red)
     m.rod([x-1.64,2.892,-14.327],[x+1.642,2.892,-14.327],.084,blue)
   }
+  courtyardDetails(s)
   lettering(s.decor,'ДВОР • 02',0,3.429,-12.209,3.726,.816,white,0x1e4f48)
 }
 

@@ -21,6 +21,6 @@ export interface RoomState {
   tick: number; now: number; started: boolean;
 }
 export interface Anchor {
-  id: string; kind: 'exercise'|'lift'|'shop'|'rest'|'portal'|'coop'|'gym'|'contest'|'pet'|'quest';
+  id: string; kind: 'exercise'|'lift'|'shop'|'rest'|'portal'|'coop'|'gym'|'contest'|'pet'|'quest'|'cardio';
   x: number; z: number; radius: number; yaw: number; label: string;
 }

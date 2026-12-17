@@ -3,6 +3,10 @@ import type {Bonus,InventoryItem,Muscle,PetConfig,QuestConfig,RpgPlayer,RpgWorld
 import {EXERCISES,LIFTABLES,MUSCLES,ZONES,zoneById} from './catalog'
 import {BONUSES,PETS,TALENTS,gearById,petLevel} from './content'
 import {clamp,fmt} from './state'
+import {trainingEffort,objectEffort} from './endurance'
+import {cardioSavings} from './cardio'
+import {stationLoad,weightOptions as stationOptions} from './loadout'
+export const weightOptions=(p:PlayerState,id:number,w:RpgWorld,anchorKg?:number)=>stationOptions(p,id,w,modifiers(p,w),anchorKg)
 
 /** Screen-space growth is logarithmic so the late-game silhouette remains animatable. */
 const size=(n:number)=>Math.pow(clamp(Math.log10(Math.max(1,n))/21,0,1),.59)
@@ -25,7 +29,9 @@ export function catchUp(p:RpgPlayer,partner?:RpgPlayer&{online:boolean}):number{
   return clamp(Math.log2(partner.power/Math.max(1,p.power))*.06,0,.25)
 }
 export const gymCost=(w:RpgWorld)=>w.gymLevel>=10 ? 0 : (1000+120*w.gymLevel)*ZONES[w.gymLevel-1].income
-export const teamPower=(room:RoomState)=>room.players.reduce((n,p)=>n+(p.online?p.power:0),0)
+export const teamPower=(room:RoomState)=>(room.world.pairProgress?.combinedPower!==undefined
+  ?room.world.pairProgress.combinedPower*room.players.filter(p=>p.online).length/2
+  :room.players.reduce((n,p)=>n+(p.online?p.power:0),0))
   *(1+(room.world.friendship>=28?.1:0)+(room.world.unionUntil>room.now?.12:0))
 export const requirement=(room:RoomState)=>ZONES[room.world.unlocked-1].required
 /** Metres per second on the shared push rail (including tournament 5). A smooth, bounded
@@ -49,7 +55,11 @@ export const challengeHint=(room:RoomState)=>{
   if(z.id===12&&!w.mars)return 'Поднимите Марс в Зале богов'
   return z.goal
 }
-export const specCost=(p:RpgPlayer,w:RpgWorld)=>p.spec?Math.round(600*ZONES[w.unlocked-1].income):0
+export function specCost(p:RpgPlayer,w:RpgWorld,target?:NonNullable<RpgPlayer['spec']>){
+  const known=w.pairProgress?.specializations
+  if(known&&(!known.length||(target&&known.includes(target))))return 0
+  return known||p.spec?Math.round(600*ZONES[w.unlocked-1].income):0
+}
 export const resetCost=(w:RpgWorld)=>Math.round(300*ZONES[w.unlocked-1].income)
 
 type BonusMap=Partial<Record<Bonus,number>>
@@ -117,8 +127,43 @@ type Bonuses=ReturnType<typeof modifiers>
 export function critChance(p:RpgPlayer,b:Bonuses) {
   return clamp(p.stats.critChance+b('critical')+.25*(p.stats.luck+b('luck')),0,.5)
 }
+/** Train the execution, not the weight gate. At saturation the server still
+ * caps all ordinary tempo sources at a combined +18%. */
+function personalTempo(p:RpgPlayer,b:Bonuses){
+  return clamp(b('tempo')+.10*p.totals.reps/(320+p.totals.reps),0,.18)
+}
 export function recoveryPerSecond(p:RpgPlayer,b:Bonuses,eventId:number){
   return p.stats.recovery*(1+b('recovery'))*(eventId===12?2:1)
+}
+export const REST_ASSIST_MS=4000
+export const REST_ASSIST_MULTIPLIER=1.25
+export const REST_MULTIPLIER=7.5
+function restorativeStamina(p:RpgPlayer,b:Bonuses){
+  const practice=Math.log10(Math.max(1,p.stats.stamina*(1+b('stamina'))))
+  return 1+.45*practice/(practice+3)
+}
+/** Base speed of a deliberate, active rest (never an idle rate). */
+export function restRecoveryPerSecond(p:RpgPlayer,w:RpgWorld,now=w.lastTick,includeAid=true){
+  const b=modifiers(p,w,now)
+  return REST_MULTIPLIER*recoveryPerSecond(p,b,w.eventId)*restorativeStamina(p,b)
+    *(includeAid&&p.resting&&(p.restAssistUntil??0)>now?REST_ASSIST_MULTIPLIER:1)
+}
+export function personalTrainingProgress(p:RpgPlayer,w:RpgWorld,now=w.lastTick){
+  const b=modifiers(p,w,now),m=movement(p,w)
+  const approachMs=Math.round(950/(1+personalTempo(p,b)))
+  const attainable=Math.round(950/(1+clamp(b('tempo')+.1,0,.18)))
+  const required=950/(approachMs-.5)-1-b('tempo')
+  let nextApproachAtReps:number|undefined
+  if(approachMs>attainable&&required>=0&&required<.1){
+    const first=Math.max(p.totals.reps+1,Math.floor(320*required/(.1-required))+1)
+    if(Number.isSafeInteger(first))nextApproachAtReps=first
+  }
+  const speedAtPlus10PctMps=4.2*movement({...p,stats:{...p.stats,speed:p.stats.speed*1.1}},w).speed
+  const restAtPlus10PctPerSecond=restRecoveryPerSecond({...p,stats:{...p.stats,stamina:p.stats.stamina*1.1}},w,now,false)
+  return {runMps:4.2*m.speed,sprintMps:6.8*m.speed*m.sprint,
+    approachMs,nextApproachAtReps,recoveryPerSecond:restRecoveryPerSecond(p,w,now),
+    restBasePerSecond:restRecoveryPerSecond(p,w,now,false),speedAtPlus10PctMps,restAtPlus10PctPerSecond,
+    speedStat:p.stats.speed,staminaStat:p.stats.stamina,reps:p.totals.reps}
 }
 function powerValue(p:RpgPlayer,b:Bonuses) {
   const base=MUSCLES.reduce((sum,k)=>sum+p.stats[k]*(1+b(k)),0)
@@ -134,12 +179,12 @@ function metric(k:Bonus,p:RpgPlayer,b:Bonuses,eventId:number):number{
     case 'critDamage':return p.stats.critMultiplier+b(k)
     case 'luck':return p.stats.luck+b(k)
     case 'training':return p.stats.multiplier+b(k)
-    case 'recovery':return recoveryPerSecond(p,b,eventId)
+    case 'recovery':return recoveryPerSecond(p,b,eventId)*restorativeStamina(p,b)
     case 'energy':return capacity(p,b)
     case 'discount':return clamp(b(k),0,.55)
     case 'endurance':return clamp(b(k)+.07*size(p.stats.stamina),0,1)
     case 'fatigue':return clamp(b(k),0,1)
-    case 'tempo':return 1+clamp(b(k),0,.18)
+    case 'tempo':return 1+personalTempo(p,b)
     case 'economy':return (1+b(k))*(eventId===1?2:1)
     case 'xp':return (1+b(k))*(eventId===2?2:1)
     case 'records':return (1+b(k))*(eventId===10?3:1)
@@ -167,6 +212,7 @@ export function breakdown(p:RpgPlayer,w:RpgWorld) {
   return (Object.keys(BONUSES) as Bonus[]).map(k=>{
     const percent=['discount','endurance','fatigue','luck','critical'].includes(k)
     const [base,a,b,c,total]=steps.map((bonus,i)=>metric(k,p,bonus,i===4?w.eventId:0)*(percent?100:1))
+    if(k==='power' && w.pairProgress)return {key:k,name:BONUSES[k],base,equipment:a-base,talents:b-a,team:c-b+w.pairProgress.power-total,temp:total-c,total:w.pairProgress.power}
     return {key:k,name:BONUSES[k]+(percent?' (%)':''),base,equipment:a-base,talents:b-a,team:c-b,temp:total-c,total}
   })
 }
@@ -179,13 +225,15 @@ export function price(p:RpgPlayer,item:InventoryItem,w:RpgWorld) {
 }
 export function updatePower(p:RpgPlayer,w:RpgWorld,now=w.lastTick) {
   const b=modifiers(p,w,now)
-  p.power=powerValue(p,b)
+  p.power=w.pairProgress?.power??powerValue(p,b)
   p.maxEnergy=capacity(p,b)
   p.energy=clamp(p.energy,0,p.maxEnergy)
 }
 export function liftPower(p:RpgPlayer,id:number,w:RpgWorld) {
   const item=LIFTABLES[id-1]
   if(!item)return 0
+  const team=w.pairProgress, raw=team?.liftScores[item.muscles.join(',')]
+  if(team&&raw!==undefined)return raw*(w.eventId===9?1.22:1)
   const share=item.muscles.reduce((n,k)=>n+p.stats[k],0)/MUSCLES.reduce((n,k)=>n+p.stats[k],0)
   return p.power*(.78+.49*share)*(w.eventId===9?1.22:1)
 }
@@ -195,28 +243,38 @@ export function teamPrize(w:RpgWorld,zone:number,reason:'gate'|'contest'|'marath
   return Math.round(ZONES[(zone||w.unlocked)-1].income*rate*(w.friendship>=15?1.25:1))
 }
 export const contestPrize=(w:RpgWorld,zone:number)=>teamPrize(w,zone,'contest')
+export const STRAIN_TAP_MS=75
+export type LiftRisk={target:number;windowMs:number;minGapMs:number;maxGapMs?:number}
 export function objectPreview(p:RpgPlayer,id:number,w:RpgWorld,b=modifiers(p,w)){
   const obj=LIFTABLES[id-1]
   const teamReward=obj?teamPrize(w,obj.zone,obj.teamOnly&&!w.completed.includes(obj.zone)?'gate':'lift'):0
-  const energy=Math.max(0,(obj?.teamOnly?2:4)*(1-b('endurance')))
+  const effective=obj&&!obj.teamOnly?liftPower(p,id,w):0
+  const effort=obj&&!obj.teamOnly
+    ? objectEffort(p,obj.muscles,obj.required/Math.max(1,effective),zoneById(obj.zone),b)
+    : {energy:Math.max(0,2*(1-b('endurance'))),intensity:0,recoveryDelayMs:0}
   const reward=obj?.teamOnly?teamReward:(obj?.reward??0)*(1+b('economy'))*(w.eventId===1?2:1)
   const firstBonus=p.totals.objects[id]?0:obj?.firstBonus??0
-  return {energy,reward,teamReward,firstBonus,weight:obj?.weight??0,cooldown:obj?.teamOnly?650:950}
+  const ratio=obj&&!obj.teamOnly?effective/obj.required:0
+  // Strength still sets the normal threshold. A short physical burst bridges only the last 45%.
+  // Up to 23 manual presses in 3.2 seconds; closer to full strength, 12 presses suffice.
+  const deficit=(1-ratio)/.45
+  const risk:LiftRisk|null=ratio>=.55&&ratio<1
+    ? obj.giant
+      ? {target:Math.round(44+deficit*16),windowMs:8600,minGapMs:STRAIN_TAP_MS,maxGapMs:1200}
+      : {target:Math.round(12+deficit*11),windowMs:3200,minGapMs:STRAIN_TAP_MS}
+    : null
+  return {...effort,risk,reward,teamReward,firstBonus,weight:obj?.weight??0,cooldown:obj?.teamOnly?650:Math.round(950/(1+personalTempo(p,b)))}
 }
 export function unlockedExercises(zone:number,w:RpgWorld) {
   return zone===0?zoneById(0).exercises.slice(0,Math.min(8,3+Math.floor(w.gymLevel*.6))):zoneById(zone).exercises
 }
-export function preview(p:PlayerState,exerciseId:number,load:1|2|3,w:RpgWorld){
-  const ex=EXERCISES[exerciseId-1], home=p.zone===0
-  const z=zoneById(home?w.unlocked:p.zone), b=modifiers(p,w)
-  const powerRequired=load===1?0:Math.ceil(z.required*(load===2?.1:.275))
-  const reason=!ex || !zoneById(p.zone).exercises.includes(exerciseId)?'Этот тренажёр находится в другом зале':
-    !unlockedExercises(p.zone,w).includes(exerciseId)?'Улучшите собственную качалку':
-    p.power<powerRequired?'Нужна мощь '+fmt(powerRequired):''
-  const available=!reason
-  const energy=clamp(Math.round(((ex?.energy??0)+(load-1)*1.5)*(1-clamp(b('endurance')+.07*size(p.stats.stamina),0,1))*10)/10,0,20)
-  const cooldown=Math.round(950/(1+clamp(b('tempo'),0,.18)))
-  const reward=Math.round((ex?.reward??0)*z.income*(1+.14*(load-1))*(1+b('economy'))*(w.eventId===1?2:1))
-  const weight=Math.round((ex?.weight??0)*Math.max(1,Math.pow(z.multiplier,.54))*(load===1?1:load===2?1.5:2)*10)/10
-  return {available,reason,weight,reward,energy,cooldown,powerRequired}
+export function preview(p:PlayerState,exerciseId:number,load:1|2|3,w:RpgWorld,allowCardio=true){
+  const ex=EXERCISES[exerciseId-1], z=zoneById(p.zone||w.unlocked), b=modifiers(p,w)
+  const cooldown=Math.round(950/(1+personalTempo(p,b)))
+  if(!ex)return {available:false,reason:'Этот тренажёр находится в другом зале',intensity:0,recoveryDelayMs:0,energy:0,weight:0,reward:0,cooldown,loadAmount:0}
+  const terms=stationLoad(p,ex,load,w,b)
+  const effort=trainingEffort(p,ex,terms.weight,terms.weakest,terms.amount,z,b)
+  if(allowCardio&&ex.mechanic!=='sync')effort.energy=Math.round(effort.energy*(1-cardioSavings(p))*100)/100
+  const reward=Math.round(ex.reward*z.income*(1+.14*terms.amount)*(1+b('economy'))*(w.eventId===1?2:1))
+  return {...effort,...terms,available:!terms.reason,reward,cooldown,loadAmount:terms.amount}
 }

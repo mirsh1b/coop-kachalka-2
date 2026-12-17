@@ -2,11 +2,12 @@
  * Synthetic pair using the real reducer and simulated server clock, not a measured playthrough.
  * Walking, shopping and reading time are estimates. All unlocks come from actions, never clocks.
  */
-import type {GameAction,GameEvent,PlayerState,RoomState,Specialization} from '../../shared/types'
+import type {GameAction,GameEvent,PlayerState,RoomState,SaveData,Specialization} from '../../shared/types'
 import {layout,stage} from '../../shared/world/layout'
+import {settlePair} from '../../shared/rpg/pair'
 import {validateDistance,takeSides,movePlayer} from '../../server/input'
 import {applyAction,createPlayerProgress,createRoomProgress,tick,preview,teamPower,price,updatePower,
-  EXERCISES,GEAR,TALENTS,ZONES,LIFTABLES,QUESTS,ACHIEVEMENTS,gymCost,liftPower,catchUp} from '../../shared/rpg'
+  EXERCISES,GEAR,TALENTS,ZONES,LIFTABLES,QUESTS,ACHIEVEMENTS,gymCost,liftPower,catchUp,objectPreview,restRecoveryPerSecond,movement,specCost} from '../../shared/rpg'
 
 export const profiles={
   beginner:{cadence:1030,active:.12,load:2,rest:7300,set:24,menu:12000,gap:585,gear:1,travel:19500},
@@ -30,14 +31,20 @@ export interface SimulationOptions {
   separateEverySet?:number
   collectAll?:boolean
   noUpgrades?:boolean
+  sharedProgress?:boolean
   /** Optional, simulation-only JSON observation: never expose a mutable game state to a probe. */
   checkpoint?:(stage:'beforeGate'|'afterGate'|'postgame',zone:number,state:string)=>void
 }
 export function simulate(mode:Profile,seed=2761,options:SimulationOptions={}) {
   const room=makePair(),w=room.world, [a,b]=room.players, tuning=profiles[mode]
+  const shared=options.sharedProgress!==false
+  const data:SaveData={version:1,room,slots:{}}
+  const before=()=>shared?({...room,world:{...w},players:room.players.map(p=>({...p,stats:{...p.stats},totals:{...p.totals}}))}):undefined
+  if(shared)settlePair(data)
+
   const minutes=()=>Math.round(w.playTime/600)/100
   const byZone:number[]=[], features:Record<string,number>={}
-  let energyWait=0, actions=0, perfect=0, active=0, loadTotal=0
+  let energyWait=0,restStops=0, actions=0, perfect=0, active=0, loadTotal=0
   let skipped=0,catchUpReps=0,maxCatchUp=0,splitReps=0
   let lastReward=0,longestGap=0
   const friendshipAt:Record<number,number>={1:0}
@@ -62,24 +69,66 @@ export function simulate(mode:Profile,seed=2761,options:SimulationOptions={}) {
   const advance=(ms:number)=>{
     for(let rest=Math.ceil(ms);rest>0;){
       const step=Math.min(2500,rest); rest-=step
+      const previous=before()
       room.now+=step
       track(tick(room,room.now))
+      if(shared)settlePair(data,previous)
     }
+  }
+  function restTrip(group:readonly PlayerState[],allowance=0){
+    const travelers=group.flatMap(p=>{
+      if(p.energy>=p.maxEnergy)return []
+      const a=routes[p.zone-1]?.find(anchor=>anchor.kind==='rest')??layout(p.zone).find(anchor=>anchor.kind==='rest')
+      if(!a)return []
+      const distance=Math.max(0,Math.hypot(a.x-p.pos.x,a.z-p.pos.z)-1.5)
+      const outward=Math.ceil(distance*1.12/(4.2*movement(p,w).speed)*1000)+350
+      return [{p,pos:{...p.pos},a,outward}]
+    })
+    if(!travelers.length){if(allowance)advance(allowance);return}
+    const route=Math.max(...travelers.map(t=>t.outward))
+    if(allowance>0&&allowance<=route*2+250){advance(allowance);return}
+    advance(route)
+    for(const {p,a} of travelers){
+      p.pos={x:a.x+1.5,y:0,z:a.z}
+      if(p.energy<p.maxEnergy)go(p,{type:'rest'})
+    }
+    const wait=allowance?allowance-2*route:
+      Math.max(100,...travelers.map(({p})=>Math.ceil((p.maxEnergy-p.energy)/restRecoveryPerSecond(p,w,room.now)*1000)+80))
+    advance(wait)
+    for(const {p,pos} of travelers){if(p.resting)go(p,{type:'rest'});p.pos=pos}
+    advance(route);restStops+=travelers.length
+    if(!allowance)energyWait+=route*2+wait
+  }
+  function recoverTo(p:PlayerState,cost:()=>number){
+    if(p.energy>=cost())return
+    const buddy=p===a?b:a
+    restTrip(buddy.zone===p.zone&&buddy.energy<buddy.maxEnergy*.67?[p,buddy]:[p])
+    if(p.energy<cost())restTrip([p])
   }
   const go=(p:PlayerState,action:GameAction)=>{
     const distanceError=validateDistance(room,p,action)
     if(distanceError)throw Error('Geometry rejected '+JSON.stringify(action)+': '+distanceError)
+    if(action.type==='lift')recoverTo(p,()=>objectPreview(p,action.objectId,w).energy)
+    if(action.type==='train')recoverTo(p,()=>preview(p,action.exerciseId,action.load??1,w).energy)
     // Match rooms.ts: both have approached the anchor; accept places them on the shared stage.
     if(action.type==='accept'&&room.coop&&(room.coop.objectId||room.coop.kind==='push'||room.coop.kind==='carry'))takeSides(room)
+    const previous=before()
     const out=applyAction(room,p.id,action,room.now)
     if(!out.ok)throw Error(mode+' / zone '+p.zone+' / '+JSON.stringify(action)+' @ '+minutes()+': '+out.message)
+    if(shared)settlePair(data,previous,action,p.id)
     actions++
     friendshipAt[w.friendship]??=minutes()
     track(out.events)
     if(out.events.some(e=>e.perfect))perfect++
   }
+  function scheduledRest(ms:number){
+    const tired=room.players.filter(p=>p.maxEnergy-p.energy>=24)
+    restTrip(tired,ms)
+  }
   function pair(action:GameAction){
     advance(3000)
+    const tired=room.players.filter(p=>p.energy<55)
+    if(tired.length)restTrip(tired)
     if(action.type==='invite')for(const p of room.players)approach(p,'object',action.objectId)
     go(a,action);advance(1750);go(b,{type:'accept'});advance(3150)
     const c=room.coop!
@@ -113,7 +162,10 @@ export function simulate(mode:Profile,seed=2761,options:SimulationOptions={}) {
       const t=TALENTS.find(v=>v.id.startsWith('t'+i+'-')&&!p.talents[v.id]&&p.talentPoints>=v.cost&&(!v.requires||p.talents[v.requires]))
       if(t){go(p,{type:'talent',talentId:t.id});milestone('talent');break}
     }
-    if(w.unlocked>=3&&p.level>=15&&!p.spec){go(p,{type:'specialize',spec:(options.specs??classes[mode])[index]});milestone('spec')}
+    const wanted=(options.specs??classes[mode])[index]
+    if(w.unlocked>=3&&p.level>=15&&!p.spec&&p.money>=specCost(p,w,wanted)){
+      go(p,{type:'specialize',spec:wanted});milestone('spec')
+    }
     if(p.pet)milestone('pet')
     if(p.spec&&p.abilityReady<=room.now&&mode!=='beginner')go(p,{type:'ability'})
     if(p===a&&gymCost(w)>0&&w.fund>=gymCost(w))go(p,{type:'upgradeGym'})
@@ -130,19 +182,21 @@ export function simulate(mode:Profile,seed=2761,options:SimulationOptions={}) {
     const items=new Set(z.objects.slice(0,-1))
     // Do not assume the temporary event/powerlifter boost will last through travel + confirmation.
     const permanent=()=>{
-      const world={...w,eventId:0,unionUntil:0}
+      const world={...w,eventId:0,unionUntil:0,pairProgress:w.pairProgress&&structuredClone(w.pairProgress)}
       const players=room.players.map(v=>{
         const copy={...v,abilityUntil:0}
         updatePower(copy,world)
         return copy
       })
-      return teamPower({...room,world,players})
+      const copy={...room,world,players}
+      if(shared)settlePair({version:1,room:copy,slots:{}})
+      return teamPower(copy)
     }
     while(permanent()<z.required*1.03||Math.min(a.power,b.power)<z.required*.19){
       if(rounds>3500)throw Error('No progress '+z.id)
       if(rounds&&rounds%tuning.set===0){
         sets++
-        advance(tuning.rest)
+        scheduledRest(tuning.rest)
         const item=[...items].find(id=>room.players.every(p=>liftPower(p,id,w)>=LIFTABLES[id-1].required))
         if(item){
           for(const p of room.players)approach(p,'object',item)
@@ -165,25 +219,16 @@ export function simulate(mode:Profile,seed=2761,options:SimulationOptions={}) {
         p.anim=ex.mechanic==='move'?'walk':'idle'
         let load:1|2|3=mode==='beginner'&&z.id<3?1:tuning.load
         while(load>1&&(!preview(p,exerciseId,load,w).available||p.energy<20))load=load===3?2:1
-        const info=preview(p,exerciseId,load,w)
         const manual=random()<tuning.active;if(manual)active++
-        return {action:{type:'train' as const,exerciseId,load,active:manual},info}
+        return {action:{type:'train' as const,exerciseId,load,active:manual}}
       })
-      const need=Math.max(0,input[0].info.energy-a.energy,input[1].info.energy-b.energy)
-      if(need>0){
-        const extra=Math.ceil(need/3.9*1000)+40
-        advance(extra);energyWait+=extra
-      }
+      const needs=input.some(({action},i)=>room.players[i].energy<preview(room.players[i],action.exerciseId,action.load,w).energy)
+      if(needs)restTrip(room.players.filter(p=>p.energy<p.maxEnergy*.8))
       const gap=tuning.gap
       function trainWhenReady(p:PlayerState,i:number) {
         const action=input[i].action,exerciseId=action.exerciseId
         // Between the two clients' actions an event or temporary ability may expire.
         while(action.load>1&&!preview(p,exerciseId,action.load,w).available) action.load=action.load===3?2:1
-        const short=preview(p,exerciseId,action.load,w).energy-p.energy
-        if(short>0){
-          const wait=Math.ceil(short/3.9*1000)+40
-          advance(wait);energyWait+=wait
-        }
         loadTotal+=action.load
         if(p===b&&catchUp(b,a)>0){catchUpReps++;maxCatchUp=Math.max(maxCatchUp,catchUp(b,a))}
         go(p,action)
@@ -258,7 +303,7 @@ export function simulate(mode:Profile,seed=2761,options:SimulationOptions={}) {
   const reps=room.players.reduce((n,p)=>n+p.totals.reps,0)
   if(!w.won||w.completed.length!==12||!w.divineSync)throw Error('No victory')
   options.checkpoint?.('postgame',12,JSON.stringify(room))
-  return {profile:mode,seed,minutes:campaignMinutes,byZone,features,actions,reps,energyWaitSec:Math.round(energyWait/1000),
+  return {profile:mode,seed,restStops,minutes:campaignMinutes,byZone,features,actions,reps,energyWaitSec:Math.round(energyWait/1000),
     skipped,catchUpReps,maxCatchUp,splitReps,
     extraMinutes:Math.round((minutes()-campaignMinutes)*100)/100,
     peakGapSec:Math.round(longestGap/1000),friendshipAt,

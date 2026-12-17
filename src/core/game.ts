@@ -115,6 +115,7 @@ export function start(canvas: HTMLCanvasElement, root: HTMLElement, context: Web
         move:({pos,yaw,anim})=>net.move(pos,yaw,anim),
         action:action=>net.action(action),
         interact:()=>ui.interact(),
+        interactionBlocked:()=>closed||!connected||document.hidden||fromLoss||view.unavailable||ui.blocked(),
         training:()=>ui.training(),
         editing:()=>ui.editing(),
         nearby:anchor=>ui.nearby(anchor),
@@ -151,7 +152,7 @@ export function start(canvas: HTMLCanvasElement, root: HTMLElement, context: Web
       }
       if (room) players?.update(dt,elapsed,room,!connected || ui.blocked())
       else preview?.update(dt,elapsed,look,rival)
-      world?.update(dt,elapsed,room ?? demo,room ? ui.training() : null)
+      world?.update(dt,elapsed,room ?? demo,room ? ui.training() : null,room ? selfId : undefined)
       view.render(scene, changed ? 0 : seconds)
       if (first || changed || fromLoss) {
         ready()

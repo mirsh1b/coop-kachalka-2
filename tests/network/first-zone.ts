@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { io, type Socket } from 'socket.io-client'
-import { GEAR, ZONES } from '../../shared/rpg'
+import { GEAR, ZONES, objectPreview, preview, teamPower } from '../../shared/rpg'
 import type { ClientEvents, ServerEvents, RoomState, Handshake, GameAction, Command } from '../../shared/types'
 
 type Client=Socket<ServerEvents,ClientEvents>
@@ -88,14 +88,28 @@ async function run(){
   const bench:Path=[[-7.2,-.8],[-7.2,.8]]
   const shop:Path=[[2.4,3.2],[2.4,4.8]]
   const stage:Path=[[-1.2,-2],[1.2,-2]]
-  const power=()=>team.reduce((v,p)=>v+p.me().power,0)
+  const power=()=>teamPower(a.room())
   const report=()=>log('confirmed '+team.map(p=>{
     const v=p.me()
     return [v.totals.reps+' reps','L'+v.level,'money '+v.money,'power '+v.power.toFixed(2),'purchases '+v.totals.purchases].join(' ')
   }).join(' / ')+'; clock '+Math.round(a.room().world.playTime/1000)+'s, friendship '+a.room().world.friendship)
   const enough=()=>power()>=ZONES[0].required && team.every(p=>p.me().totals.purchases>0)
+  let restVisits=0
+  async function refuel(requireEnergy:number[]){
+    if(team.every((p,i)=>p.me().energy>=requireEnergy[i]))return
+    const back=location
+    await walk([[-3.1,-.35],[-3.1,.35]])
+    const resting=team.filter(p=>p.me().energy<p.me().maxEnergy-1)
+    await Promise.all(resting.map(p=>p.act({type:'rest'})))
+    const end=Date.now()+10_000
+    while(resting.some(p=>p.me().resting)&&Date.now()<end)await sleep(100)
+    assert.ok(resting.every(p=>!p.me().resting&&p.me().energy>=p.me().maxEnergy-.1))
+    restVisits++;log('explicit rest visit '+restVisits)
+    await walk(back)
+  }
   async function series(exerciseId:number,n:number) {
     for(let i=0;i<n&&!enough();i++){
+      await refuel(team.map(p=>preview(p.me(),exerciseId,1,p.room().world).energy))
       const left=i%2, right=1-left
       const first=team[left],second=team[right]
       const pace=1620+((i*97)%310)
@@ -123,6 +137,7 @@ async function run(){
     await walk(station)
   }
   async function coop(objectId:number) {
+    await refuel([25,25])
     await a.act({type:'invite',objectId})
     await b.act({type:'accept'})
     const countdown=b.room().coop!
@@ -144,6 +159,7 @@ async function run(){
   await series(1,30)
   await walk([[3.9,2.2],[3.9,5.8]])
   await walk([[6.35,2.75],[6.35,4.5]])
+  await refuel(team.map(p=>objectPreview(p.me(),1,p.room().world).energy))
   await Promise.all(team.map(p=>p.act({type:'lift',objectId:1})))
   await coop(1)
   await walk(station)

@@ -70,8 +70,13 @@ test('Два игрока: вход по ссылке, редактор, син�
     await shot(page,'start');
     await page.keyboard.press('KeyE');
     await expect(page.locator('.gu-work')).toContainText('повт.');
+    const energyGauge=await page.locator('.gu-energy .meter').elementHandle();
     await page.mouse.click(685,330);
     await expect(page.locator('.gu-work')).toContainText('1 повт.',{timeout:10000});
+    // State updates keep the actual gauge node, so a change can animate instead
+    // of rebuilding the entire bar before it reaches its previous target.
+    expect(await energyGauge?.evaluate(el=>el.isConnected)).toBe(true);
+    await energyGauge?.dispose();
     await shot(page,'training');
     await page.keyboard.press('KeyE');
     await page.keyboard.press('Escape');

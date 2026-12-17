@@ -4,6 +4,8 @@ import type { Appearance, GameAction, GameEvent, RoomState, PlayerState } from '
 export interface SaveData {
   version: 1
   room: RoomState
+  /** Original pre-pair progress of an upgraded save, stored locally, never sent to clients. */
+  pairLegacy?:Record<string,Pick<PlayerState,'level'|'xp'|'xpNext'|'talents'|'talentPoints'|'title'>>
   slots: Record<string, { digest: string; lastSeq: number }>
 }
 

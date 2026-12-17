@@ -14,6 +14,8 @@ export class Controls {
   private stickZ = 0
   private disabled = true
   sensitivity = 1
+  /** Read-only presentation cue: a manual orbit or wheel owns the view. */
+  cameraRevision=0
   yaw = 0
   pitch = .42
   zoom = 5.25
@@ -43,10 +45,14 @@ export class Controls {
     if (this.drag !== null && this.canvas.hasPointerCapture(this.drag)) this.canvas.releasePointerCapture(this.drag)
     this.drag = null
   }
-  constructor(private canvas:HTMLCanvasElement, interact:()=>void){
+  constructor(private canvas:HTMLCanvasElement, interact:()=>void, interactionBlocked?:()=>boolean){
     const options = { signal:this.listener.signal }
     window.addEventListener('keydown', e=>{
-      if(!codes.has(e.code) || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || this.blocked || typing(e.target)) return
+      if(!codes.has(e.code) || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || typing(e.target)) return
+      // Escape can close a modal before the next rendered frame. Read the
+      // current input gate so the first held direction is not lost in that gap.
+      // The gate still rejects hidden/lost/unconnected scenes and opened menus.
+      if(interactionBlocked ? interactionBlocked()||typing(document.activeElement) : this.blocked) return
       e.preventDefault()
       if(e.repeat) return
       this.keys.add(e.code)
@@ -74,6 +80,7 @@ export class Controls {
     canvas.addEventListener('pointermove', e=>{
       if (e.pointerId!==this.drag || this.blocked) return
       const scale=.005*this.sensitivity
+      this.cameraRevision++
       this.yaw -= (e.clientX-this.lastX)*scale
       this.pitch = Math.max(.02,Math.min(1.24,this.pitch+(e.clientY-this.lastY)*scale))
       this.lastX=e.clientX
@@ -85,6 +92,7 @@ export class Controls {
     canvas.addEventListener('wheel',e=>{
       if (this.blocked || e.ctrlKey) return
       e.preventDefault()
+      this.cameraRevision++
       this.zoom=Math.max(2.1,Math.min(9,this.zoom+Math.sign(e.deltaY)*.45))
     },{...options,passive:false})
   }

@@ -2,10 +2,11 @@ import type {RoomState,PlayerState} from '../types'
 import type {GameAction,GameEvent,ActionResult} from './types'
 import {EXERCISES,LIFTABLES,ZONES} from './catalog'
 import {clamp,effort,roll,safeAmount} from './state'
+import {leaveWeightStation} from './loadout'
 import {catchUp,critChance,liftPower,modifiers,objectPreview,preview} from './formulas'
 import {accepted,award,checkQuests,equipmentDrop,friend,grow,income,near,notAllowed,other,syncWindow} from './reward'
 
-export function train(room:RoomState,p:PlayerState,action:Extract<GameAction,{type:'train'|'lift'}>,now:number,confirmedAt?:number):ActionResult{
+export function train(room:RoomState,p:PlayerState,action:Extract<GameAction,{type:'train'|'lift'}>,now:number,confirmedAt?:number,provedObjectId?:number):ActionResult{
   const paired=confirmedAt!==undefined
   const w=room.world, events:GameEvent[]=[], b=modifiers(p,w,now), partner=other(room,p)
   const ex=action.type==='train'?EXERCISES[action.exerciseId-1]:undefined
@@ -15,15 +16,15 @@ export function train(room:RoomState,p:PlayerState,action:Extract<GameAction,{ty
   if(room.coop && room.coop.kind!=='marathon')return notAllowed('Закончите совместное действие')
   if(obj && obj.zone!==p.zone)return notAllowed('Этот предмет находится в другом зале')
   if(obj?.teamOnly)return notAllowed('Это командное испытание • нажмите Q')
-  if(obj && liftPower(p,obj.id,w)<obj.required)return notAllowed('Нужно больше силы • тренируйтесь или позовите друга')
+  if(obj && obj.id!==provedObjectId && liftPower(p,obj.id,w)<obj.required)return notAllowed('Нужно больше силы • тренируйтесь или позовите друга')
   if(ex?.mechanic==='sync'&&!nearby)return notAllowed('Позовите друга к этому тренажёру')
-  const info=ex?preview(p,ex.id,load,w):null
+  const info=ex?preview(p,ex.id,load,w,!room.coop):null
   if(info&&!info.available)return notAllowed(info.reason)
-  const elapsed=now-p.lastRep, cooldown=info?.cooldown??950
-  if((p.lastRep||p.totals.reps)&&elapsed<cooldown)return notAllowed('Дождитесь следующего повторения')
   const objectInfo=obj?objectPreview(p,obj.id,w,b):null
+  const elapsed=now-p.lastRep, cooldown=info?.cooldown??objectInfo!.cooldown
+  if((p.lastRep||p.totals.reps)&&elapsed<cooldown)return notAllowed('Дождитесь следующего повторения')
   const cost=info?.energy??objectInfo!.energy
-  if(p.energy<cost)return notAllowed('Не хватает энергии • снизьте нагрузку или отдохните')
+  if(p.energy<cost)return notAllowed('Выдохлись • снизьте нагрузку, передохните или подойдите к зоне отдыха')
   if(ex?.mechanic==='sync'&&partner&&!paired){
     // A nearby idle character is not an exercise partner. First intent awards nothing.
     // Once matched, both loads and energy are rechecked on the authoritative state.
@@ -37,10 +38,12 @@ export function train(room:RoomState,p:PlayerState,action:Extract<GameAction,{ty
     }else{
       const notify=!p.pendingSync||p.pendingSync.exerciseId!==ex.id
       p.pendingSync={exerciseId:ex.id,load,active:!!action.active,at:now,x:p.pos.x,z:p.pos.z}
+      p.weightStation=ex.id;p.weightLocked=true
       return notify?accepted({type:'coop',playerId:p.id,message:'Ждём повтор напарника на этом тренажёре'}):accepted()
     }
   }
   p.pendingSync=null
+  if(p.liftAttempt)p.liftAttempt=null
   const muscles=ex?ex.muscles:obj!.muscles, weight=info?.weight??obj!.weight
   const t=p.totals, id=ex?.id??0, objectId=obj?.id??0
   const count=ex?t.exercises:t.objects, key=id||objectId
@@ -67,13 +70,15 @@ export function train(room:RoomState,p:PlayerState,action:Extract<GameAction,{ty
   const streak=Math.min(combo/30,1)*(.08+.15*b('streak'))
   const extra=(perfect?.46:0)+(critical?p.stats.critMultiplier+b('critDamage')-1:0)+(first?.45:0)+(!same&&p.lastRep?.06:0)
   const factor=recovery*clamp(p.stats.multiplier+b('training')+(muscles.includes('arms')||muscles.includes('chest')?b('strength'):0)
-    +bonus+streak+extra+.14*(load-1)+(obj?.14:0),.5,4.2)
+    +bonus+streak+extra+.14*(info?.loadAmount??0)+(obj?.14:0),.5,4.2)
 
   p.energy=clamp(p.energy-cost,0,p.maxEnergy)
   if(first||!same||elapsed>4200)t.workouts++
   count[key]=(count[key]||0)+1
   if(ex)t.personal[id]=Math.max(prev,weight)
   p.combo=combo;p.lastRep=now;p.lastActivity=now;p.lastExercise=id;p.lastObject=objectId;p.lastLoad=load
+  if(ex){p.weightStation=ex.id;p.weightLocked=true;p.lastWeight=weight}
+  else leaveWeightStation(p)
   t.reps++; w.teamReps++; t.lifted=clamp(t.lifted+weight,0,1e36)
   p.record=Math.max(p.record,weight)
   t.bestCombo=Math.max(t.bestCombo,combo)

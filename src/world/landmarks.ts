@@ -19,11 +19,16 @@ export function house(m:Form) {
   m.box(0,.069,1.116,.751,.142,.425,chrome)
 }
 
-export function flatBlock(m:Form,floors:number,base:Tint=0xd6c2b2,accent:Tint=0xcd6038,simple=false) {
+export function flatBlock(m:Form,floors:number,base:Tint=0xd6c2b2,accent:Tint=0xcd6038,simple=false,edition=0) {
   const h=floors*.612
   m.box(0,h*.5,0,4.264,h,1.941,base)
   m.box(0,h+.071,0,4.366,.155,2.099,graphite)
   m.box(.686,h+.269,.111,.861,.256,.834,chrome)
+  if(edition%3!==0){
+    const x=(edition%2?-.83:.14)
+    m.rod([x,h+.2,-.25],[x,h+1.23,-.25],.021,graphite,5)
+    for(const y of [.83,1.05,1.21])m.box(x,h+y,-.25,.78,.024,.021,chrome)
+  }
   for(const i of [-1,1]){
     m.box(i*2.15,h*.5,0,.053,h,.521,accent)
     m.box(i*1.566,.303,1.023,.674,.606,.208,ink)
@@ -35,7 +40,9 @@ export function flatBlock(m:Form,floors:number,base:Tint=0xd6c2b2,accent:Tint=0x
       if(simple&&z<0)continue
       for(let i=0;i<6;i++) {
         const x=-1.783+i*.714
-        m.box(x,y,z*.988,.442,.361,.074,i%2?glass:0x547da2)
+        const pane=[0x52798b,0x65818a,0x87938c,0x77989e,0xccad7f,0x516f80][(i*5+j*3+edition*7)%6]
+        m.box(x,y,z*.988,.442,.361,.074,pane)
+        if((i*3+j*5+edition)%7===0)m.box(x-.125,y+.017,z*1.032,.128,.288,.035,0xd6c6a9)
         if((i===2||i===3)&&j>0)m.box(x,y-.111,z*1.102,.639,.209,.318,j%3?accent:white)
       }
     }
@@ -75,6 +82,32 @@ export function stadium(m:Form) {
   }
 }
 
+function showcaseTower(m:Form){
+  // The lifted tower uses a lit stepped crown and a warmer copper frame so
+  // its silhouette can be read against the colder repetitive city skyline.
+  const teal=0x5caeae, bronze=0xc28b5b, belt=0x513f42, pane=0x254652, cream=0xf5c684
+  for(const [h,y,w,d] of [[.28,.14,2.77,2.06],[.55,.499,2.41,1.86],[2.43,1.913,2.12,1.66],[3.58,4.89,1.72,1.44],[1.02,7.165,1.37,1.13]]){
+    m.box(0,y,0,w,h,d,pane)
+    for(const z of [-1,1])for(const x of [-1,1])m.box(x*(w*.5-.061),y,z*(d*.5-.036),.101,h+.019,.084,bronze)
+  }
+  for(let i=0;i<15;i++){
+    const y=.853+i*.393, w=i>5?1.751:2.169, d=i>5?1.472:1.689
+    m.box(0,y,0,w,.047,d,i%4===0?cream:belt)
+    for(const z of [-1,1])for(let q=0;q<5;q++){
+      const c=(i*17+q*7+z)%14
+      if(c===1||c===4||q===2)m.box((q-2)*w*.15,y+.155,z*d*.504,w*.109,.201,.026,c<3?cream:teal)
+    }
+  }
+  m.box(0,6.828,0,1.927,.22,1.581,bronze)
+  m.box(0,6.964,0,1.807,.051,1.472,cream)
+  m.box(0,7.728,0,1.48,.142,1.29,bronze)
+  m.box(0,7.84,0,1.153,.086,1.107,cream)
+  m.cyl(0,8.314,0,.088,.899,chrome,.03,8)
+  for(const d of [-1,1])m.rod([d*.451,7.803,0],[0,8.45,0],.024,bronze,5)
+  m.ball(0,8.79,0,.116,.116,.116,0xF1A248,1)
+  m.box(0,.485,.947,.792,.476,.089,bronze)
+  m.box(0,.468,1.006,.602,.43,.031,teal)
+}
 export function landmark(m:Form,id:number) {
   switch(id) {
     case 42:return house(m)
@@ -91,7 +124,7 @@ export function landmark(m:Form,id:number) {
       m.box(0,2.15,.282,1.529,.278,.834,chrome); break
     }
     case 45:return stadium(m)
-    case 46:return tower(m)
+    case 46:return showcaseTower(m)
     case 47: {
       m.cyl(0,2.039,0,.696,4.078,chrome,.156)
       m.cyl(0,4.144,0,.403,.349,red,.911)

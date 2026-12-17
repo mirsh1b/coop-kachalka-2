@@ -1,6 +1,7 @@
 import * as T from 'three'
 import {landmark} from './landmarks'
 import {planet} from './planets'
+import {monumentalPeak} from './monuments'
 import {car,industrial,aircraft,ship} from './vehicles'
 import {Form, PI, TAU, ink, graphite, chrome, gold, white, red, blue, mint, type Tint} from './art'
 
@@ -100,14 +101,22 @@ function furniture(m:Form,id:number) {
     }
     case 16: {
       for(const x of [-.88,.88])for(const z of [-.31,.31])m.cyl(x,.093,z,.063,.186,0x673f31)
-      m.box(0,.259,0,2.1,.263,.891,0x7d3944).box(0,.565,-.34,2.05,.691,.199,0x9f4b4d,0,-.13)
-      for(const x of [-.95,.95]) m.box(x,.45,0,.247,.488,.87,0xb45950)
+      m.cushion(0,.259,0,2.1,.263,.891,0x78483f).cushion(0,.565,-.34,2.05,.691,.199,0x93634f,0,-.13)
+      for(const x of [-.95,.95]) m.cushion(x,.45,0,.247,.488,.87,0xa5664f)
       for(const x of [-.532,0,.532]){
-        m.box(x,.478,.094,.52,.163,.636,0xdc7759)
-        m.box(x,.72,-.207,.52,.439,.163,0xc96651,0,-.13)
-        m.ball(x,.73,-.114,.035,.035,.021,0x823f42)
+        m.cushion(x,.478,.094,.52,.169,.636,0xbc8062)
+        m.cushion(x,.72,-.207,.52,.439,.172,0xa8735b,0,-.13)
+        for(const y of [.659,.798])for(const d of [-1,1])m.ball(x+d*.133,y,-.123,.023,.021,.015,0x805548,0)
+        m.box(x,.438,.396,.445,.012,.014,0xd19373)
       }
-      m.box(-.62,.692,.104,.42,.399,.193,0xf2bc73,.3,-.24,.19)
+      m.cushion(-.62,.692,.104,.42,.399,.193,0xd6ae75,.3,-.24,.19)
+      // Tartan throw over the other arm: woven bands stay in one opaque draw.
+      m.cushion(.91,.701,.094,.298,.058,.475,0x476367)
+      m.cushion(1.047,.564,.093,.037,.27,.469,0x3e555a)
+      for(const z of [-.035,.007,.183]) {
+        m.box(.914,.732,z,.27,.006,.02,0xc6b18c)
+        m.box(1.068,.566,z,.007,.254,.019,0xaf996f)
+      }
       break
     }
     case 17: {
@@ -166,8 +175,8 @@ export function makeLift(id:number,maxSize=1) {
   if(id>=53&&id!==55) return planet(id,maxSize)
   const root=new T.Group()
   const shape=new Form()
-  furniture(shape,id)
-  const model=shape.mesh()
+  if(id!==49)furniture(shape,id)
+  const model=id===49?monumentalPeak():shape.mesh()
   const bounds=new T.Box3().setFromObject(model)
   model.position.sub(bounds.getCenter(new T.Vector3()))
   const size=bounds.getSize(new T.Vector3())

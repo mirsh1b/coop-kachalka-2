@@ -47,7 +47,7 @@ export function car(m:Form,id:number) {
   const side=bus||truck?1.06:.84
   const front=length*.5
   const hood=bus||truck?1.273:van?1.149:sport?.683:.89
-  m.box(0,h+.191,0,length,.342,side*1.989,bodyColor)
+  m.cushion(0,h+.191,0,length,.342,side*1.989,bodyColor)
   m.box(0,(hood+.448)*.5,0,length-.046,hood-.448,side*1.978,bodyColor)
   m.box(0,h*.781,0,length-.22,.157,side*1.77,graphite)
   m.box(front+.029,h+.132,0,.145,.111,side*2,chrome)
@@ -69,6 +69,7 @@ export function car(m:Form,id:number) {
       const z=side*i
       m.box(i*(front-.019),1.649,0,.092,.773,side*1.728,glass)
       m.box(i*front,2.012,0,.09,.136,.737,ink)
+      for(let k=0;k<4;k++)m.box(i*(front+.049),2.01,-.21+k*.11,.013,.043,.061,0xffcb78)
       for(let j=0;j<8;j++){
         const x=-front+.527+j*.913
         if(i===1&&(j===2||j===6)){
@@ -98,7 +99,7 @@ export function car(m:Form,id:number) {
   const cap=cab+(rear-windshield)*.5
   const height=roof-hood
   m.slope(cab,mid,0,cabWidth,height,side*1.816,bodyColor,rear,windshield)
-  m.box(cap,roof,0,cabWidth-rear-windshield+.108,.102,side*1.846,bodyColor)
+  m.cushion(cap,roof,0,cabWidth-rear-windshield+.108,.102,side*1.846,bodyColor)
   const frontAngle=Math.atan2(windshield,height)
   const backAngle=-Math.atan2(rear,height)
   m.box(frontCab-windshield*.5+.019,mid,0,.057,Math.hypot(height,windshield)-.093,side*1.684,glass,0,0,frontAngle)
@@ -140,7 +141,21 @@ export function car(m:Form,id:number) {
       if(glint>.05)m.box(x+(left-right)*.406,mid+(height-.115)*.282,i*(side*.915+.023),glint,.031,.011,reflection)
       m.box(x-.127,hood-.089,i*side,.184,.044,.024,chrome)
     }
-    m.box(frontCab-.139,hood+.068,i*(side+.056),.188,.113,.208,bodyColor)
+    m.cushion(frontCab-.139,hood+.068,i*(side+.056),.188,.113,.208,bodyColor)
+    m.box(frontCab-.24,hood+.069,i*(side+.081),.021,.067,.141,glass)
+    // Door shut lines, a warm indicator, black window moulding and rocker trim.
+    // These have no physics or motion components: they scale with the cargo.
+    const z=i*(side+.007)
+    for(let j=1;j<count;j++){
+      const xx=rearCab+cabWidth*j/count
+      m.box(xx,(hood+.46)/2,z,.019,Math.max(.15,hood-.46),.018,0x384950)
+    }
+    m.box(cab,hood-.061,i*(side-.006),cabWidth*.94,.027,.039,0x43545a)
+    m.box(front*.627,hood-.19,z,.142,.046,.026,0xe69d55)
+    if(van){
+      m.box(rearCab+.59,hood+.23,i*(side*.923),.89,.062,.025,0x437281)
+      m.box(rearCab+.58,hood+.111,i*(side*.923),.68,.041,.025,0x986955)
+    }
   }
 }
 
@@ -156,6 +171,12 @@ function tractor(m:Form) {
   m.box(-.427,1.696,0,1.236,1.052,1.011,0x41945f)
   m.box(-.426,2.277,0,1.462,.185,1.312,white)
   m.box(.199,1.745,0,.031,.739,.918,glass)
+  for(const d of [-1,1]){
+    m.box(-.44,1.48,d*.54,.952,.036,.027,graphite)
+    m.box(-.08,1.32,d*.54,.079,.047,.034,chrome)
+    m.box(.98,1.45,d*.545,.522,.04,.025,0xf1d17f)
+    for(let j=0;j<4;j++)m.box(.56+j*.13,1.21,d*.541,.049,.153,.028,0x2d594d)
+  }
   m.cyl(.783,1.815,.386,.075,.78,graphite)
   for(let i=0;i<5;i++)m.box(1.578,1.008+i*.079,0,.045,.04,.822,ink)
 }

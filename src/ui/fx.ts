@@ -22,13 +22,16 @@ export class Rewards{
     if(!entry.node.isConnected)this.root.append(entry.node);
     return entry;
   }
-  private fly(text:string,accent:string,big=false){
+  private fly(text:string,accent:string,big=false,rep?:{rank:string;cash:string;xp:string}){
     const idx=this.label++%4;
     const d=this.use(this.labels,idx,'gain '+accent+(big?' big':''));
-    d.node.textContent=text;
-    d.node.style.left=(big?50:idx%2?60:40)+'%';
-    d.node.style.top=(big?28:40+(idx%2)*6)+'%';
-    const drift=this.reduced.matches||!this.prefs.effects?0:42;
+    if(rep){
+      const label=(css:string,copy:string)=>{const el=document.createElement('span');el.className=css;el.textContent=copy;return el};
+      d.node.replaceChildren(...(rep.rank?[label('gain-rank',rep.rank)]:[]),label('gain-cash',rep.cash),label('gain-xp',rep.xp));
+    }else d.node.textContent=text;
+    d.node.style.left=(big?50:idx%2?65:34)+'%';
+    d.node.style.top=(big?25:44+(idx%2)*6)+'%';
+    const drift=this.reduced.matches||!this.prefs.effects?0:29;
     d.animation=d.node.animate([
       {opacity:0,transform:'translate(-50%,0)'},
       {opacity:1,transform:'translate(-50%,-'+drift*.25+'px)',offset:.13},
@@ -38,7 +41,7 @@ export class Rewards{
   }
   burst(big=false){
     if(this.reduced.matches||this.prefs.quality==='low'||!this.prefs.effects)return;
-    const count=big?40:18;
+    const count=big?36:14;
     for(let i=0;i<count;i++){
       const d=this.use(this.drops,this.next++%42,'fleck');
       const tilt=(Math.random()-.5)*760;
@@ -55,8 +58,9 @@ export class Rewards{
   event(e:GameEvent){
     if(document.hidden)return;
     if(e.type==='train'||e.type==='lift'){
-      const how=e.critical?'Крит! ':e.perfect?'Идеально! ':e.message==='Синхронно!'?'Вместе! ':'';
-      this.fly(how+'+'+n(e.money||0)+' монет · +'+n(e.xp||0)+' опыта',e.critical?'sun':e.perfect?'ok':'');
+      const edge=e.type==='lift'&&e.message.startsWith('На пределе!');
+      const rank=edge?'На пределе!':e.critical?'Крит!':e.perfect?'Идеально!':e.message==='Синхронно!'?'Вместе!':'';
+      this.fly('',edge||e.critical?'sun':rank?'ok':'',false,{rank,cash:'+'+n(e.money||0)+' монет',xp:'+'+n(e.xp||0)+' опыта'});
       return;
     }
     if(e.type==='level'||e.type==='unlock'||e.type==='victory'){

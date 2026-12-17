@@ -6,6 +6,7 @@ import {flatBlock,house,tower} from './landmarks'
 import {aircraft,car,cargo,ship} from './vehicles'
 import {cup} from './stations'
 import {cityLots} from '../../shared/world/layout'
+import {cargoApron} from './street-kit'
 
 function scoreboard(s:Stage,text:string) {
   const {floor:f,light:l,decor}=s
@@ -86,6 +87,7 @@ function stack(m:Form,x:number,z:number,n:number) {
 }
 
 export function works(s:Stage) {
+  cargoApron(s,6)
   const {floor:f,structure:m,light:l,decor}=s
   f.box(0,-.139,0,116,.151,116,0x746864)
   court(f,0x6c7076,0x656972,0xff9836)
@@ -132,6 +134,7 @@ function hangar(m:Form) {
 }
 
 export function airport(s:Stage) {
+  cargoApron(s,7)
   const {floor:f,structure:m,light:l,decor}=s
   f.box(0,-.15,0,121,.184,121,0x6f9c5e)
   f.box(0,-.076,0,37,.067,109,0x6c7382)
@@ -152,21 +155,22 @@ export function airport(s:Stage) {
   m.cyl(-15.657,14.861,-16.777,3.815,.496,white,undefined,10)
   m.rod([-15.657,14.977,-16.777],[-15.657,17.392,-16.777],.104,red)
   l.ball(-15.657,17.435,-16.777,.359,.359,.359,0xff5544)
-  m.at(12.741,0,-28.152,b=>aircraft(b,40),-.414,2.119)
+  m.at(23.61,0,-29.17,b=>aircraft(b,40),-.43,1.79)
   m.at(-10.114,0,27.845,b=>aircraft(b,38),-.684,1.87)
   const fly=new Form()
-  aircraft(fly,39)
+  aircraft(fly,40)
   const plane=fly.mesh(false)
   plane.rotation.z=.123
   decor.add(plane)
   s.animate.push(t=>{
     const distance=((t*2.48+43)%108)-54
-    plane.position.set(distance,13.246+distance*.064,-34.938)
+    plane.position.set(distance,15.46+distance*.064,-38.938)
   })
   lettering(decor,'ВЗЛЁТ • 07',-15.657,7.7,-14.659,4.916,1.227,white,red)
 }
 
 export function harbor(s:Stage) {
+  cargoApron(s,8)
   const {floor:f,structure:m,light:l,decor}=s
   f.box(0,-1.558,0,141,.389,141,0x315675)
   court(f,0x9b775e,0x916d54,0xfbb861,'planks')

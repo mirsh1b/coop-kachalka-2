@@ -22,7 +22,7 @@ export interface ExerciseConfig {
 }
 export interface LiftableConfig {
   id:number; name:string; zone:number; model:number; weight:number; required:number; muscles:Muscle[]
-  reward:number; firstBonus:number; coop:boolean; teamOnly:boolean
+  reward:number; firstBonus:number; coop:boolean; teamOnly:boolean; giant:boolean
 }
 export interface ZoneConfig {
   id:number; name:string; objects:number[]; exercises:number[]; challenge:number; goal:string; required:number
@@ -37,16 +37,39 @@ export interface CareerStats {
   bestCombo:number; coopLifts:number; crits:number; perfect:number; records:number; contests:number
   exercises:Record<number,number>; objects:Record<number,number>; personal:Record<number,number>
 }
+export interface CardioSession {
+  startedAt:number;expiresAt:number;activeUntil:number;lastTapAt:number;taps:number
+  x:number;z:number;interrupted?:true
+}
 export interface RpgPlayer {
+  /** Activity window is transient; only completed active milliseconds persist as skill. */
+  cardio?:CardioSession|null
+  cardioMs?:number
   stats:Stats; level:number; xp:number; xpNext:number; money:number; energy:number; maxEnergy:number; power:number
   talentPoints:number; talents:TalentState; equipment:EquipmentState; inventory:string[]; spec:Specialization|null
   pet:string|null; pets:Record<string,number>; quests:QuestState; achievements:string[]; title:string
   record:number; combo:number; totals:CareerStats; fatigue:Partial<Record<Muscle,number>>
+  /** Server-clock only. Absent in older saves; a new session never resumes a partial effort. */
+  liftAttempt?: {objectId:number;taps:number;target:number;startedAt:number;expiresAt:number;lastTapAt:number;creditAt?:number;maxGapMs?:number;mustTapBy?:number}|null
+  liftRetryAt?: number
+  /** Persisted deadline for delayed passive recovery. Old saves omit it. */
+  exertionUntil?: number
+  /** Selected kilograms persist per station family; transient use and lock clear on stop/reconnect. */
+  stationWeights?: Record<number,number>
+  weightStation?: number
+  weightLocked?: boolean
+  lastWeight?: number
+  resting?: {startedAt:number;x:number;z:number;interrupted?:true}|null
+  /** Optional aid to an already active rest; the timestamp never refills energy by itself. */
+  restAssistUntil?: number
+  restAssistFrom?: number
   pendingSync:{exerciseId:number;load:1|2|3;active:boolean;at:number;x:number;z:number}|null
   lastRep:number; lastExercise:number; lastLoad:number; lastObject:number; lastActivity:number
   abilityUntil:number; abilityReady:number; supportReady:number; boostedUntil:number; lastSync:number
 }
 export interface RpgWorld {
+  /** Optional, authoritative room-level cooperative progression. */
+  pairProgress?:{version:1; base:Record<Muscle,number>;legacy:Record<Muscle,number>[]; power:number;liftScores:Record<string,number>;combinedPower?:number;combinedLiftScores?:Record<string,number>;specializations?:Specialization[];budget:number;level:number;xp:number;talents:TalentState}
   unlocked:number; completed:number[]; friendship:number; friendshipXp:number; teamRecords:Record<number,number>
   gymLevel:number; fund:number; playTime:number; lastTick:number; won:boolean; wonAt:number
   eventId:number; eventUntil:number; nextEvent:number; teamReps:number; coopLifts:number; prestige:number
@@ -66,6 +89,9 @@ export interface CoopActionState {
 export type GameAction =
   | {type:'train'; exerciseId:number; load?:1|2|3; active?:boolean}
   | {type:'lift'; objectId:number; active?:boolean}
+  | {type:'setWeight'; exerciseId:number; weight:number|null}
+  | {type:'cardioStart'|'cardioStep'|'cardioStop'}
+  | {type:'strain'; objectId:number}
   | {type:'invite'; objectId:number}
   | {type:'accept'|'cancel'|'rep'|'stop'|'assist'|'share'|'boost'|'ability'|'union'|'teleport'|'rest'|'marathon'|'push'|'resetTalents'|'upgradeGym'|'prestige'|'cancelPrestige'}
   | {type:'travel'; zone:number}
@@ -76,7 +102,7 @@ export type GameAction =
   | {type:'donate'; amount:number}
   | {type:'contest'; contestId:number}
 export interface GameEvent {
-  type:'train'|'lift'|'level'|'reward'|'buy'|'equip'|'record'|'quest'|'achievement'|'coop'|'unlock'|'victory'|'event'|'ability'|'travel'|'prestige'|'error'
+  type:'train'|'lift'|'level'|'reward'|'rest'|'cardio'|'buy'|'equip'|'record'|'quest'|'achievement'|'coop'|'unlock'|'victory'|'event'|'ability'|'travel'|'prestige'|'error'
   playerId?:string; message:string; money?:number; xp?:number; critical?:boolean; perfect?:boolean
   exerciseId?:number; objectId?:number; zone?:number; amount?:number; itemId?:string
 }

@@ -66,13 +66,13 @@ export class Network {
       transports:['websocket','polling'],tryAllTransports:true
     })
     socket.on('connect',()=>{
-      this.ping()
       if (this.ticket) {
         const {code,token}=this.ticket
         this.pending={op:'resume',code,token}
       }
       if (this.pending) this.sendEntry()
       else hooks.status(true,this.lastPing)
+      this.ping()
     })
     socket.on('connect_error',()=>hooks.status(false,0))
     socket.on('disconnect',reason=>{
@@ -133,7 +133,7 @@ export class Network {
   action(action:GameAction) {this.command({op:'action',action})}
   look(look:Appearance) {this.command({op:'look',look})}
   move(pos:Position,yaw:number,anim:string) {
-    if (this.closed || !this.socket.connected || !this.ticket || !this.room || this.entering) return
+    if (this.closed || !this.socket.connected || !this.ticket || !this.room || this.pending || this.entering) return
     const now=performance.now(), elapsed=now-this.lastSent, last=this.lastMove
     if (elapsed < 48) return
     if (last && elapsed<1000 && last.anim===anim && Math.abs(yaw-last.yaw)<.002 &&
@@ -178,11 +178,13 @@ export class Network {
   }
   private ping() {
     if (!this.socket.connected) return
-    const start=performance.now()
+    const start=performance.now(),connection=this.socket.id
     this.socket.timeout(3000).emit('pingTime',err=>{
-      if (err || this.closed) return
+      if (err || this.closed || !this.socket.connected || this.socket.id!==connection) return
       this.lastPing=Math.round(performance.now()-start)
-      this.hooks.status(true,this.lastPing)
+      // A transport ping can succeed before the saved room/identity is bound.
+      // Keep game input offline until the current room snapshot has been applied.
+      if (!this.pending && !this.entering) this.hooks.status(true,this.lastPing)
     })
   }
   private reset() {
@@ -219,6 +221,7 @@ export class Network {
         if (this.ticket) this.reset()
         this.hooks.notice(error?'Нет ответа от сервера':!reply.ok?reply.message:'Ошибка подключения',true)
         if (error) this.socket.disconnect().connect()
+        else if(this.socket.connected) this.hooks.status(true,this.lastPing)
         return
       }
       const {ticket,room}=reply
@@ -231,14 +234,14 @@ export class Network {
       } catch {
         this.hooks.notice('Память браузера недоступна: после обновления связь с персонажем потеряется',true)
       }
-      this.hooks.status(true,this.lastPing)
       this.show(room)
       this.hooks.reset?.()
+      this.hooks.status(true,this.lastPing)
     })
   }
   private command(cmd:Command) {
     const ticket=this.ticket
-    if (this.closed || !ticket || this.entering || !this.socket.connected) return
+    if (this.closed || !ticket || this.pending || this.entering || !this.socket.connected) return
     const seq=++ticket.seq
     this.socket.timeout(7000).emit('command',{seq,cmd},(error,reply)=>{
       if (this.closed || ticket!==this.ticket) return

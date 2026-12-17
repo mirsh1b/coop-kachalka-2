@@ -1,6 +1,7 @@
 import type {Anchor, PlayerState, RoomState} from '../../shared/types';
 import { LIFTABLES, QUESTS, challengeHint, questProgress, requirement, teamPower, zoneById } from '../../shared/rpg';
-import { btn, esc, icon, kbd, meter, n } from './kit';
+import { btn, clamp, esc, icon, kbd, meter, n } from './kit';
+import { layout } from '../../shared/world/layout';
 
 // The invite is accepted only when both players are close to its station.
 // Explain where to meet without moving the camera or interrupting the first workout.
@@ -28,22 +29,40 @@ export function objective(room:RoomState,p:PlayerState,near:Anchor|null){
   const q=QUESTS.find(v=>v.zone===(p.zone||w.unlocked)&&v.kind==='side'&&!p.quests.completed.includes(v.id));
   const detail=q&&!w.won&&w.teamReps>=3&&title!==z.goal?
     `<small class="microgoal">${icon('quest')}<span>${esc(q.name)}</span><b>${n(questProgress(q,p,w))}/${n(q.goal)}</b></small>`:'';
-  return `<button type="button" class="cap" data-do="nav:quests" title="Открыть задания">Задача команды ${kbd('J')}</button>
-    <b>${esc(title)}</b>${meter(teamPower(room)/requirement(room),'violet')}
-    <small>${esc(hint)}</small>${detail}`;
+  const ratio=clamp(teamPower(room)/requirement(room));
+  return `<button type="button" class="cap" data-do="nav:quests" title="Открыть задания">${icon('quest')}<span>Задача команды</span>${kbd('J')}</button>
+    <b class="goal-title">${esc(title)}</b>
+    <div class="line goal-meter">${meter(ratio,'violet')}<strong>${Math.round(ratio*100)}%</strong></div>
+    <small class="goal-hint">${esc(hint)}</small>${detail}`;
 }
 
-export function powers(room:RoomState,p:PlayerState){
+const knownRestAnchors=new Map<number,Anchor[]>();
+export function restDestination(p:PlayerState,near?:Anchor|null):string{
+  if(near?.kind==='rest')return 'Зона отдыха рядом · E';
+  let seats=knownRestAnchors.get(p.zone);
+  if(!seats){seats=layout(p.zone).filter(a=>a.kind==='rest');knownRestAnchors.set(p.zone,seats)}
+  if(!seats.length)return 'Найдите зону отдыха · E';
+  const distance=Math.ceil(Math.min(...seats.map(a=>Math.hypot(p.pos.x-a.x,p.pos.z-a.z))));
+  return 'Зона отдыха · '+distance+' м по прямой';
+}
+
+export function powers(room:RoomState,p:PlayerState,near?:Anchor|null){
   const now=room.now,w=room.world;
   const time=(until:number)=>Math.ceil((until-now)/1000)+' с';
   const action=p.abilityUntil>now?'Способность · '+time(p.abilityUntil):
-    p.spec?'R · '+(p.abilityReady<=now?'Способность готова':time(p.abilityReady)):'Tab · Характеристики';
+    p.spec?'R · '+(p.abilityReady<=now?'Способность готова':time(p.abilityReady)):'Tab · Прокачка';
   const buffs=[
     p.boostedUntil>now?'Помощь друга '+time(p.boostedUntil):'',
     w.unionUntil>now?'Объединение '+time(w.unionUntil):''
   ].filter(Boolean);
-  return `<div class="line"><b>Энергия</b><strong>${n(Math.floor(p.energy))} / ${n(Math.floor(p.maxEnergy))}</strong></div>
-    ${meter(p.energy/p.maxEnergy,'blue')}<small>${action}</small>
+  const ratio=clamp(p.energy/p.maxEnergy);
+  const ownEnergy='pairProgress' in w&&!!w.pairProgress;
+  const note=p.resting?'<small class="energy-resting">Восстановление · отдых</small>':p.cardio?.startedAt?
+    '<small class="energy-resting">Кардио тратит энергию</small>':ratio<.2?
+    `<small class="energy-rest-guide" title="Энергия возвращается только в зоне отдыха. Подойдите к ней и нажмите E.">${esc(restDestination(p,near))}${p.energy<=0?'<span>Идти можно и без энергии</span>':''}</small>`:
+    ratio<1?'<small class="energy-rest-rule">Восстанавливается только в зоне отдыха</small>':'';
+  return `<div class="line energy-meta" data-warning="${ratio<.2}"><b>${icon('power')} ${ownEnergy?'Моя энергия':'Энергия'}</b><strong>${n(Math.floor(p.energy))} <small>/ ${n(Math.floor(p.maxEnergy))}</small></strong></div>
+    ${meter(ratio,'blue')}${note}<small class="energy-action">${action}</small>
     ${buffs.length?'<small class="ok buffs">'+buffs.join(' · ')+'</small>':''}`;
 }
 

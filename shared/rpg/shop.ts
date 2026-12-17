@@ -62,9 +62,10 @@ export function purchase(room:RoomState,p:PlayerState,action:GameAction,now:numb
       const spec=SPECS.find(v=>v.id===action.spec)
       if(!spec||w.unlocked<3||p.level<15)return notAllowed('Доступно с 15 уровня в фитнес-клубе')
       if(p.spec===spec.id)return notAllowed('Специализация уже выбрана')
-      const cost=specCost(p,w)
+      const cost=specCost(p,w,spec.id)
       if(p.money<cost)return notAllowed('Не хватает денег')
       p.money-=cost;p.spec=spec.id;p.abilityUntil=0
+      if(w.pairProgress){const known=w.pairProgress.specializations??=[];if(!known.includes(spec.id))known.push(spec.id)}
       message='Специализация • '+spec.name;break
     }
     case 'pet':{

@@ -87,5 +87,10 @@ export const LIFTABLES:LiftableConfig[] = objects.map(([name,weight,group],i)=>{
   const ratio=n/(z.objects.length-1)
   const required=teamOnly ? z.required : Math.ceil(base+(z.required*.34-base)*ratio**1.3)
   const reward=Math.round((8+10*ratio)*z.income)
-  return {id,name,model:id,weight,zone:z.id,muscles:groups[group],required,reward,firstBonus:reward*4,coop:true,teamOnly}
+  const giant=z.id>=7&&!teamOnly
+  // Exaggerate the fictional loads, not the strength gate. Never move a former
+  // sub-gate record above its team challenge or rewrite recognisable planet masses.
+  const gateWeight=objects[z.challenge-1][1]
+  const heavier=giant&&id!==58&&id!==59?Math.min(weight*Math.min(3,2+(z.id-7)*.5),gateWeight*.94):weight
+  return {id,name,model:id,weight:heavier>weight?Math.round(heavier):weight,zone:z.id,muscles:groups[group],required,reward,firstBonus:reward*4,coop:true,teamOnly,giant}
 })

@@ -4,6 +4,7 @@ import type { ClientEvents, ServerEvents, RoomState, PlayerState, SaveData, Resp
 import { applyAction, createRoomProgress, createPlayerProgress, isGameAction, tick } from '../shared/rpg'
 import { defaultLook, movePlayer, position, validLook, validName, validateDistance, takeSides } from './input'
 import { digest, recover, roomCode, RoomStore, issueToken, validToken } from './persistence'
+import { settlePair } from '../shared/rpg/pair'
 import { diffRoom } from './sync'
 
 type Client = Socket<ClientEvents,ServerEvents>
@@ -14,9 +15,16 @@ const unavailable = 'Сохранение недоступно. Попробуй
 const unknownRoom = 'Комната не найдена. Проверь код'
 const badInput = 'Некорректные данные'
 function paused(p:PlayerState) {
+  if(p.weightStation)p.weightStation=0
+  if(p.weightLocked)p.weightLocked=false
+  if(p.resting)p.resting=null
+  if(p.restAssistFrom)p.restAssistFrom=0
+  if(p.restAssistUntil)p.restAssistUntil=0
+  if(p.cardio)p.cardio=null
   p.online=false
   p.ready=false
   p.pendingSync=null
+  if(p.liftAttempt)p.liftAttempt=null
   p.pingMs=0
   p.anim='idle'
   p.pos.y=0
@@ -97,10 +105,18 @@ export function bindRooms(io:Server<ClientEvents,ServerEvents>,store:RoomStore, 
       room.players.push(player)
       data.slots[player.id]={digest:digest(token),lastSeq:0}
     }
+    if(player.weightStation)player.weightStation=0
+    if(player.weightLocked)player.weightLocked=false
+    if(player.resting)player.resting=null
+    if(player.restAssistFrom)player.restAssistFrom=0
+    if(player.restAssistUntil)player.restAssistUntil=0
+    if(player.cardio)player.cardio=null
+    if(player.liftAttempt)player.liftAttempt=null
     player.online=true
     if (room.started) player.ready=true
     addClock(room,now)
     const current=live??{data,clients:new Map<string,Client>(),idleAt:0,savedAt:0}
+    settlePair(data)
     persist(current,data,now)
     active.set(code,current)
     if (input.op==='create' && proof) opening.set(digest(proof),{code,until:now+120_000})
@@ -162,8 +178,15 @@ export function bindRooms(io:Server<ClientEvents,ServerEvents>,store:RoomStore, 
       }
       default:return fail(badInput)
     }
+    settlePair(data,before,cmd.op==='action'?cmd.action:undefined,id)
     data.slots[id].lastSeq=seq
-    persist(live,data,now)
+    // Transient attempts do not fsync for each input. A credited interval or
+    // lift is committed before ACK/publication; reconnect discards partial effort.
+    const onlyEffort=cmd.op==='action' && !events.length && (
+      (cmd.action.type==='strain' && !!player.liftAttempt)
+      || ((cmd.action.type==='cardioStart'||cmd.action.type==='cardioStep') && !!player.cardio))
+    if(onlyEffort)live.data=data
+    else persist(live,data,now)
     publish(live,before,events)
     return {ok:true,message}
   }
@@ -259,6 +282,7 @@ export function bindRooms(io:Server<ClientEvents,ServerEvents>,store:RoomStore, 
         const before=live.data.room, data=structuredClone(live.data)
         addClock(data.room,now)
         const events=tick(data.room,now)
+        settlePair(data,before)
         if (events.length || now-live.savedAt>=10_000) persist(live,data,now)
         else live.data=data
         publish(live,before,events)

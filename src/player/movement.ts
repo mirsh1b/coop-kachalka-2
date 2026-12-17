@@ -1,14 +1,15 @@
 import { Vector3 } from 'three'
 import type { Controls } from './controls'
+import { constrainArenaXZ } from '../../shared/world/layout'
 import { pushSpeed } from '../../shared/rpg'
 import type { RoomState } from '../../shared/types'
 
 interface Circle {x:number; z:number; radius:number}
 export const ease = (rate:number,dt:number) => -Math.expm1(-rate*dt)
 export const deltaAngle = (target:number,current:number) => Math.atan2(Math.sin(target-current),Math.cos(target-current))
-const clamp = (n:number) => Math.min(11, Math.max(-11,n))
+
 /** A small fixed footprint lets a god still use novice equipment. */
-export function slide(position:Vector3, anchors:readonly Circle[]){
+export function slide(position:Vector3, anchors:readonly Circle[],zone=1){
   for(let i=0;i<2;i++){
     for (const a of anchors){
       if(a.radius<=0) continue
@@ -20,8 +21,7 @@ export function slide(position:Vector3, anchors:readonly Circle[]){
       position.x+=x*penetration
       position.z+=z*penetration
     }
-    position.x=clamp(position.x)
-    position.z=clamp(position.z)
+    constrainArenaXZ(position,zone)
   }
 }
 export function nearest<T extends Circle>(position:Vector3, anchors:readonly T[]){
@@ -67,7 +67,7 @@ export class Movement {
     input.gesture=''
     this.velocity.set(0,0,0)
   }
-  update(dt:number,input:Controls,anchors:readonly Circle[],locked:boolean,speedScale:number,jumpScale=1){
+  update(dt:number,input:Controls,anchors:readonly Circle[],locked:boolean,speedScale:number,jumpScale=1,zone=1){
     const disabled=input.blocked || locked
     let x=disabled?0:input.x, z=disabled?0:input.z
     const magnitude=Math.hypot(x,z), norm=Math.max(1,magnitude)
@@ -102,7 +102,7 @@ export class Movement {
         if(this.velocity.y<-2) this.land=.145
         this.pos.y=this.velocity.y=0
       }
-      slide(this.pos,anchors)
+      slide(this.pos,anchors,zone)
     }
     const pace = Math.hypot(this.velocity.x,this.velocity.z)
     // Once idle has been announced to the peer the next heartbeat must carry

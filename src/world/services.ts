@@ -1,6 +1,7 @@
 import type {Anchor} from '../../shared/types'
 import {Form,PI,TAU,graphite,ink,white,gold,blue,chrome,red,mint,type Tint} from './art'
 import {bottle,dumbbell} from './lift'
+import {restBench} from './rest-visual'
 
 /** One shared interaction language, but architecture and furniture match the neighborhood. */
 type Style = {
@@ -104,16 +105,6 @@ function petPod(m:Form,g:Form,v:Style) {
   paw(g,.391,.524,.935,v.light)
 }
 
-function lounge(m:Form,v:Style) {
-  m.box(0,.207,0,1.57,.246,.528,v.shell)
-  m.box(0,.39,0,1.715,.194,.613,v.trim)
-  for(const d of [-1,1]){
-    m.box(d*.798,.501,-.014,.133,.366,.591,v.shell)
-    m.box(d*.683,.128,0,.146,.256,.525,ink)
-    m.box(d*.357,.714,-.209,.683,.469,.181,v.trim,0,-.089)
-  }
-}
-
 function portal(m:Form,g:Form,v:Style) {
   if(v.variant==='temple'){
     for(const d of [-1,1]) {
@@ -147,7 +138,7 @@ export function tailoredStation(m:Form,g:Form,a:Anchor,zone:number) {
     case 'shop':register(m,g,v);return true
     case 'quest':notice(m,g,v);return true
     case 'pet':petPod(m,g,v);return true
-    case 'rest':lounge(m,v);return true
+    case 'rest':restBench(m,v.shell,v.trim);return true
     case 'portal':portal(m,g,v);return true
     case 'lift': {
       m.cyl(0,.073,0,.772,.146,v.shell,.704,10)

@@ -1,4 +1,7 @@
+export {arenaWalkRadius,constrainArenaXZ} from './bounds'
 import type { Anchor } from '../types/index'
+import {restAnchor} from './rest'
+import {cardioAnchor} from './cardio'
 import { EXERCISES, LIFTABLES, zoneById } from '../rpg/index'
 
 // Keep a clear six metre carry lane between staging and the two player spawns.
@@ -8,7 +11,7 @@ const pedestals = [[7.8,3.6],[8.9,0],[8.9,-4],[8.9,-8.6],[8.9,8.3],[5,-8.6]]
 const fixtures:Anchor[] = [
   {id:'shop',kind:'shop',x:3.9,z:4,radius:.94,yaw:Math.PI,label:'Магазин'},
   {id:'portal',kind:'portal',x:0,z:-9,radius:1.04,yaw:0,label:'Карта мира'},
-  {id:'rest',kind:'rest',x:-4.6,z:0,radius:.87,yaw:0,label:'Отдохнуть'},
+  restAnchor,
   {id:'contest',kind:'contest',x:4.7,z:-4.4,radius:.81,yaw:0,label:'Соревнования'},
   {id:'pet',kind:'pet',x:4.7,z:.05,radius:.69,yaw:0,label:'Питомцы'},
   {id:'quest',kind:'quest',x:-4.6,z:-4.4,radius:.85,yaw:0,label:'Задания'},
@@ -33,6 +36,7 @@ export function layout(zone:number):Anchor[] {
     result.push({kind:'lift',id:String(id),x,z,radius:.89,yaw:0,label:item.name})
   }
   if(config.challenge) result.push({id:String(config.challenge),kind:'coop',x:stage.x,z:stage.z,radius:.86,yaw:0,label:config.goal})
+  if(zone===1)result.push({...cardioAnchor})
   return result.concat(fixtures.map(a=>({...a})))
 }
 

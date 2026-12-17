@@ -9,7 +9,7 @@ export function createPlayerProgress():RpgPlayer {
     talentPoints:0,talents:{},equipment:{},inventory:[],spec:null,pet:null,pets:{},quests:{completed:[]},achievements:[],title:'Две спички',
     record:0,combo:0,totals:{reps:0,workouts:0,lifted:0,earned:0,assists:0,sync:0,purchases:0,bestCombo:0,
       coopLifts:0,crits:0,perfect:0,records:0,contests:0,exercises:{},objects:{},personal:{}},
-    fatigue:{},pendingSync:null,lastRep:0,lastExercise:0,lastLoad:0,lastObject:0,lastActivity:0,
+    fatigue:{},exertionUntil:0,resting:null,restAssistUntil:0,restAssistFrom:0,cardio:null,cardioMs:0,stationWeights:{},weightStation:0,weightLocked:false,lastWeight:0,pendingSync:null,lastRep:0,lastExercise:0,lastLoad:0,lastObject:0,lastActivity:0,
     abilityUntil:0,abilityReady:0,supportReady:0,boostedUntil:0,lastSync:0
   }
 }
@@ -30,7 +30,7 @@ export function roll(w:RpgWorld) {
   return w.seed/4294967296
 }
 
-const noArgs = new Set(['accept','cancel','rep','stop','assist','share','boost','ability','union','teleport','rest',
+const noArgs = new Set(['cardioStart','cardioStep','cardioStop','accept','cancel','rep','stop','assist','share','boost','ability','union','teleport','rest',
   'marathon','push','resetTalents','upgradeGym','prestige','cancelPrestige'])
 const whole=(v:unknown,min:number,max:number):v is number => typeof v==='number' && Number.isSafeInteger(v) && v>=min && v<=max
 const key=(v:unknown):v is string => typeof v==='string' && /^[a-z][A-Za-z0-9_-]{0,40}$/.test(v)
@@ -45,7 +45,9 @@ export function isGameAction(value:unknown):value is GameAction {
     case 'train': return only('exerciseId','load','active') && whole(a.exerciseId,1,18)
       && (a.load===undefined||whole(a.load,1,3)) && (a.active===undefined||typeof a.active==='boolean')
     case 'lift': return only('objectId','active') && whole(a.objectId,1,60) && (a.active===undefined||typeof a.active==='boolean')
-    case 'invite': return only('objectId') && whole(a.objectId,1,60)
+    case 'setWeight': return only('exerciseId','weight')&&whole(a.exerciseId,1,18)&&Object.hasOwn(a,'weight')
+      &&(a.weight===null||typeof a.weight==='number'&&Number.isFinite(a.weight)&&a.weight>=.1)
+    case 'strain': case 'invite': return only('objectId') && whole(a.objectId,1,60)
     case 'travel': return only('zone') && whole(a.zone,0,12)
     case 'buy': case 'equip': case 'unequip': case 'sell': return only('itemId') && key(a.itemId)
     case 'talent': return only('talentId') && key(a.talentId)

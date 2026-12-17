@@ -10,7 +10,8 @@ import {playerTitle} from './quests'
 export function cooperativeRequirement(room:RoomState,objectId:number):string {
   const item=LIFTABLES[objectId-1],w=room.world
   if(!item||item.zone>w.unlocked)return 'Этот зал ещё закрыт'
-  const combined=item.teamOnly?teamPower(room):room.players.reduce((n,p)=>n+liftPower(p,item.id,w),0)
+  const oldPair=w.pairProgress?.combinedLiftScores?.[item.muscles.join(',')]
+  const combined=item.teamOnly?teamPower(room):oldPair!==undefined?oldPair*(w.eventId===9?1.22:1):room.players.reduce((n,p)=>n+liftPower(p,item.id,w),0)
   if(combined<item.required)return 'Мощь команды '+fmt(combined)+' / '+fmt(item.required)
   if(item.teamOnly&&room.players.some(p=>p.power<item.required*.15))
     return 'Каждому нужно хотя бы '+fmt(item.required*.15)+' мощи'

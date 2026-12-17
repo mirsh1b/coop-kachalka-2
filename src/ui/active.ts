@@ -1,9 +1,9 @@
 import type { Anchor, PlayerState, RoomState, GameAction } from '../../shared/types';
-import { EXERCISES, LIFTABLES, BONUSES, CONTESTS, preview, liftPower, standings, objectPreview } from '../../shared/rpg';
+import { EXERCISES, LIFTABLES, BONUSES, CONTESTS, preview, liftPower, standings, objectPreview, weightOptions, restRecoveryPerSecond } from '../../shared/rpg';
 import { syncWindow } from '../../shared/rpg/reward';
 import { cursor, type MeterMode } from './timing';
-import { invitation } from './coach';
-import { btn, clamp, esc, kbd, meter, n } from './kit';
+import { invitation, restDestination } from './coach';
+import { btn, clamp, esc, kbd, kg, meter, n } from './kit';
 
 const moves = {
   timing:'Нажимайте в зелёной зоне',
@@ -14,14 +14,44 @@ const moves = {
 };
 const isKit=(a?:Anchor|null)=>a?.kind==='exercise'||a?.kind==='lift';
 const same=(a?:Anchor|null,b?:Anchor|null)=>a?.kind===b?.kind&&a?.id===b?.id;
-const bar='<div class="effort" aria-label="Шкала идеального усилия"><i></i><b></b></div>';
-const hold=()=>btn('repeat','Повтор','gym','gold',false,'ЛКМ');
+const bar=(kind:MeterMode)=>`<div class="effort" aria-label="Шкала усилия"><i></i><b></b></div><small class="effort-tag">${kind==='coop'?'Ориентир общего ритма':kind==='sync'?'Зелёный сектор · ответ напарнику':kind==='move'?'Зелёный сектор · в движении':'Зелёный сектор · точный повтор'}</small>`;
+type RepFeedback='plain'|'perfect'|'critical'|'sync'|'edge';
+type RiskClock={el:HTMLElement;fill:HTMLElement|null;seconds:HTMLElement|null;ends:number;duration:number;isGap:boolean};
+const riskClock=(ends:number,duration:number,label='',isGap=false)=>`<div class="risk-clock ${isGap?'risk-gap':''}" data-risk-clock="${ends}" data-window="${duration}">
+  <i data-risk-fill></i>${label?`<small>${label}</small>`:''}<b data-risk-seconds>${n(duration/1000)} с</b></div>`;
+const hold=(disabled=false)=>btn('repeat','Повтор','gym','gold',disabled,'ЛКМ');
+const weightFrozen=(p:PlayerState,id:number)=>!!(p.weightStation===id&&p.weightLocked||p.pendingSync?.exerciseId===id);
+
+// Rest ticks change numbers, not controls. Keep the focused/clicked button alive
+// even when network snapshots outpace frames on a slower machine.
+const restRate=(room:RoomState,p:PlayerState)=>'+'+n(restRecoveryPerSecond(p,room.world,room.now))+' энергии/с';
+export function updateRest(view:HTMLElement,room:RoomState,p:PlayerState):boolean {
+  const box=p.resting?view.querySelector<HTMLElement>('.gu-rest'):null;
+  if(!box)return false;
+  const level=Math.floor(p.energy),max=Math.floor(p.maxEnergy),ratio=clamp(p.energy/p.maxEnergy);
+  const reading=box.querySelector<HTMLElement>('.rest-value')!;
+  const bar=box.querySelector<HTMLElement>('[role="progressbar"]')!;
+  const fill=bar.querySelector<HTMLElement>('.meter i')!;
+  if(reading.dataset.energy!==String(level)){reading.dataset.energy=String(level);reading.querySelector('span')!.textContent=n(level)}
+  if(bar.getAttribute('aria-valuemax')!==String(max)){bar.setAttribute('aria-valuemax',String(max));reading.querySelector('small')!.textContent='/ '+n(max)}
+  bar.setAttribute('aria-valuenow',String(level));
+  fill.style.width=ratio*100+'%';fill.style.setProperty('--fill',String(ratio));
+  const rate=box.querySelector<HTMLElement>('[data-rest-rate]')!;
+  const text=restRate(room,p);
+  if(rate.textContent!==text)rate.textContent=text;
+  box.querySelector<HTMLElement>('[data-rest-aid]')!.hidden=!(p.restAssistUntil&&p.restAssistUntil>room.now);
+  return true;
+}
 
 export class Activity {
   private anchor:Anchor|null=null;
   private baseline=0;
   private reps=0;
   private amount=0;
+  private feedback:RepFeedback='plain';
+  private feedbackUntil=0;
+  private attemptError='';
+  private riskClocks:RiskClock[]=[];
   private pointer:number|null=null;
   private repeatId?:number;
   private at=0;
@@ -35,7 +65,7 @@ export class Activity {
   private markerBase=0;
   private moving=false;
   private pairedUntil=0;
-  private load:1|2|3=1;
+  private weightPending?:{exercise:number;kg:number;until:number;changesValue:boolean};
   private wasCoop=false;
   private timerText=-1;
   private lastZone=-1;
@@ -59,6 +89,10 @@ export class Activity {
     if(this.lastZone!==p.zone||nowCoop!==this.wasCoop||!room.started){
       this.stop(false);this.lastZone=p.zone;this.wasCoop=nowCoop;this.timerText=-1;
     }
+    if(this.weightPending){
+      const a=this.weightPending;
+      if(room.now>=a.until||p.weightStation===a.exercise&&p.stationWeights?.[a.exercise]===a.kg)this.weightPending=undefined;
+    }
     this.markerBase=nowCoop?room.coop!.startsAt:p.lastRep;
     this.moving=['walk','sprint','run'].includes(p.anim);
     const friend=room.players.find(v=>v.id!==p.id),queued=friend?.pendingSync;
@@ -68,33 +102,89 @@ export class Activity {
   }
   connectMeter(el:HTMLElement){
     this.meter=el.querySelector<HTMLElement>('.effort b');
-    if(this.meter&&!this.raf){
+    this.riskClocks=Array.from(el.querySelectorAll<HTMLElement>('[data-risk-clock]'),clock=>({
+      el:clock, fill:clock.querySelector<HTMLElement>('[data-risk-fill]'), seconds:clock.querySelector<HTMLElement>('[data-risk-seconds]'),
+      ends:Number(clock.dataset.riskClock),duration:Number(clock.dataset.window),isGap:clock.classList.contains('risk-gap')
+    }));
+    if((this.meter||this.riskClocks.length)&&!this.raf){
       const update=()=>{
-        if(!this.meter||!this.meter.isConnected){this.raf=0;return}
-        // The next command reaches the server approximately one round trip after its snapshot.
-        const arrival=this.serverNow+this.ping;
-        const x=cursor(this.mode,arrival,this.markerBase,this.pairedUntil>=arrival,this.moving);
-        this.meter.style.left=(x*100).toFixed(2)+'%';
+        const meter=this.meter?.isConnected?this.meter:null;
+        const clocks=this.riskClocks;
+        if(!meter&&!clocks.some(v=>v.el.isConnected)){this.raf=0;return}
+        const now=this.serverNow;
+        if(meter){
+          // The next command reaches the server approximately one round trip after its snapshot.
+          const arrival=now+this.ping;
+          const x=cursor(this.mode,arrival,this.markerBase,this.pairedUntil>=arrival,this.moving);
+          meter.style.transform='translate3d('+(x*100).toFixed(2)+'%,0,0)';
+          meter.parentElement?.classList.toggle('is-target',x>=.35&&x<=.65);
+        }
+        for(const clock of clocks){
+          if(!clock.el.isConnected)continue;
+          const left=Math.max(0,clock.ends-now);
+          const ratio=clamp(left/clock.duration);
+          if(clock.fill)clock.fill.style.transform='scaleX('+ratio.toFixed(4)+')';
+          if(clock.isGap)clock.el.classList.toggle('is-urgent',ratio<.34);
+          if(clock.seconds){
+            const label=n(Math.ceil(left/100)/10)+' с';
+            if(clock.seconds.textContent!==label)clock.seconds.textContent=label;
+          }
+        }
         this.raf=requestAnimationFrame(update);
       }
       update();
     }
   }
-  reward(value:number){this.amount+=value}
+  reward(value:number,feedback:RepFeedback='plain'){
+    this.amount+=value;
+    if(!this.anchor)return;
+    // The label follows the authoritative result, never the predicted meter location.
+    this.feedback=feedback;
+    this.feedbackUntil=this.serverNow+(feedback==='edge'?2350:960);
+    this.attemptError='';
+  }
+  failed(objectId:number|undefined,message:string){
+    if(this.anchor?.kind==='lift'&&Number(this.anchor.id)===objectId){this.attemptError=message;this.release()}
+  }
   start(a:Anchor,p:PlayerState){
     if(!isKit(a))return;
     if(same(a,this.anchor)){this.stop();return}
-    this.stop(false);this.anchor=a;this.load=1;this.baseline=p.totals.reps;this.lastPointer=-10000;
-    this.amount=this.reps=0;this.refresh();
+    this.stop(false);this.anchor=a;this.baseline=p.totals.reps;this.lastPointer=-10000;
+    this.amount=this.reps=0;
+    const {room}=this.latest();
+    if(room&&a.kind==='exercise'){
+      const id=Number(a.id),plan=weightOptions(p,id,room.world);
+      const base=plan.selected??preview(p,id,1,room.world).weight;
+      // Announce the existing selection to the partner. The server already uses this
+      // exact mass for a rep, so the first click does not have to wait for an echo.
+      if(p.weightStation!==id&&plan.options.some(x=>x.kg===base&&x.available))this.sendWeight(id,base,false);
+    }
+    this.refresh();
   }
-  setLoad(load:number){if(load===1||load===2||load===3){this.load=load;this.refresh()}}
+  private sendWeight(id:number,weight:number,changesValue=true){
+    this.release();this.weightPending={exercise:id,kg:weight,until:this.serverNow+1600,changesValue};
+    this.dispatch({type:'setWeight',exerciseId:id,weight});
+  }
+  changeWeight(dir:-1|1|'min'|'max'){
+    const {room,me,blocked}=this.latest();
+    if(!room||!me||blocked||this.anchor?.kind!=='exercise'||this.weightPending?.changesValue)return;
+    const id=Number(this.anchor.id);
+    if(weightFrozen(me,id))return;
+    const plan=weightOptions(me,id,room.world), current=preview(me,id,1,room.world).weight;
+    const choices=plan.options.filter(x=>x.available);
+    const next=dir==='min'?plan.minKg:dir==='max'?plan.maxSelectableKg:
+      dir===1?choices.find(x=>x.kg>current)?.kg:current>plan.maxSelectableKg&&plan.maxSelectableKg>0?
+      plan.maxSelectableKg:choices.reverse().find(x=>x.kg<current)?.kg;
+    if(next===undefined||next<=0||next===current)return;
+    this.sendWeight(id,next);this.refresh();
+  }
   moved(a:Anchor|null){
     if(this.anchor&&!same(a,this.anchor))this.stop();
   }
   stop(send=true){
     this.release();
     if(this.anchor&&send)this.dispatch({type:'stop'});
-    this.anchor=null;this.amount=0;this.reps=0;
+    this.anchor=null;this.weightPending=undefined;this.amount=0;this.reps=0;this.feedbackUntil=0;this.attemptError='';
     if(send)this.refresh();
   }
   private one(active:boolean):number {
@@ -113,16 +203,26 @@ export class Activity {
       if(!a)return 0;
       if(a.kind==='exercise'){
         const exerciseId=Number(a.id);
-        const info=preview(me,exerciseId,this.load,room.world);
+        if(this.weightPending?.changesValue)return 0;
+        const info=preview(me,exerciseId,1,room.world,!room.coop);
         if(!info.available)return 0;
-        if(me.energy<info.energy)return 350;
-        action={type:'train',exerciseId,load:this.load,active};
+        if(me.energy<info.energy)return 0;
+        action={type:'train',exerciseId,active};
         cooldown=info.cooldown+45;
       }else{
         const objectId=Number(a.id),item=LIFTABLES[objectId-1];
-        if(!item||item.teamOnly||liftPower(me,item.id,room.world)<item.required)return 0;
+        if(!item||item.teamOnly)return 0;
         const obj=objectPreview(me,item.id,room.world);
-        if(me.energy<obj.energy)return 350;
+        const pending=me.liftAttempt?.objectId===objectId;
+        if(pending||obj.risk){
+          // Only a new physical press can contribute. Retrying the timer or holding
+          // the mouse must never produce a second tap on the server.
+          const ready=Math.max(me.liftRetryAt??0,me.lastRep?me.lastRep+obj.cooldown:0)<=this.serverNow;
+          if(active&&(pending||ready&&me.energy>=obj.energy))this.dispatch({type:'strain',objectId});
+          return 0;
+        }
+        if(liftPower(me,item.id,room.world)<item.required)return 0;
+        if(me.energy<obj.energy)return 0;
         cooldown=obj.cooldown+45;
         action={type:'lift',objectId,active};
       }
@@ -147,7 +247,7 @@ export class Activity {
     if(id!==undefined&&this.pointer!==id)return;
     this.pointer=null;clearTimeout(this.repeatId);
   }
-  dispose(){this.stop(false);cancelAnimationFrame(this.raf);this.meter=null;this.raf=0}
+  dispose(){this.stop(false);cancelAnimationFrame(this.raf);this.meter=null;this.riskClocks=[];this.raf=0}
   html(room:RoomState,p:PlayerState,near:Anchor|null){
     const c=room.coop,a=this.anchor;
     const showInvite=c?.phase==='invite';
@@ -167,46 +267,130 @@ export class Activity {
         c.contestId===3?(c.baton?(c.baton===p.id?'Ход напарника':'Ваш ход · ЛКМ'):'ЛКМ по очереди')+' · Смен: '+(c.handoffs??0):
         c.kind==='earth'&&c.phase==='active'?'В такт: '+Math.min(3,c.sync)+' / 3 · Нажимайте ЛКМ вместе':
         c.kind==='carry'||c.kind==='push'?'Зажмите W вдвоём и жмите ЛКМ':correction;
-      const summary=`<div class="line"><b>${esc(title)}</b><strong>${result?'Готово!':(c.contestId&&!count?'Итоги через ':'')+left+' с'}</strong></div>
-        ${meter(c.progress,'violet')}<div class="line"><span>Вы: ${my} · Друг: ${other} · Цель: ${c.target} · Синхронно: ${c.sync}</span><b>${Math.round(clamp(c.progress)*100)}%</b></div>${ranking}`;
+      const summary=`<div class="line work-head"><div class="work-title"><small class="cap">${c.contestId?'Турнир':'Командный подход'}</small><b class="work-name">${esc(title)}</b></div>
+        <strong class="timer-chip">${result?'Готово!':(c.contestId&&!count?'Итоги через ':'')+left+' с'}</strong></div>
+        ${meter(c.progress,'violet')}<div class="line work-info"><span>Вы: ${my} · Друг: ${other} · Цель: ${c.target} · Синхронно: ${c.sync}</span><b>${Math.round(clamp(c.progress)*100)}%</b></div>${ranking}`;
       if(c.kind!=='marathon'||count||result){
         this.mode=c.contestId===1?'timing':'coop';
-        return `<section class="gu-work paired glass">${summary}
-          ${count?'<p>'+(c.kind==='carry'||c.kind==='push'?'После старта вдвоём удерживайте W и ЛКМ':c.contestId===3?'После старта жмите ЛКМ по очереди':'После старта нажимайте ЛКМ вместе')+'</p>':result?'':bar+'<small>'+esc(task)+'</small>'}
-          ${result?'':'<div class="row">'+(count?'':hold())+btn('do:cancel','Прервать','stop','plain')+'</div>'}</section>`;
+        return `<section class="gu-work paired glass ${result?'is-won':count?'is-countdown':''}">${summary}
+          ${count?'<p>'+(c.kind==='carry'||c.kind==='push'?'После старта вдвоём удерживайте W и ЛКМ':c.contestId===3?'После старта жмите ЛКМ по очереди':'После старта нажимайте ЛКМ вместе')+'</p>':result?'':bar(this.mode)+'<small>'+esc(task)+'</small>'}
+          ${result?'':'<div class="row work-action">'+(count?'':hold())+btn('do:cancel','Прервать','stop','plain')+'</div>'}</section>`;
       }
     }
     const tag=invite+(c?.kind==='marathon'&&!showInvite?`<section class="gu-invite glass"><b>Марафон · ${this.timerText} с</b>${meter(c.progress)}<small>Тренируйтесь на любом снаряде</small>${btn('do:cancel','Прервать','stop','plain')}</section>`:'');
+    if(p.resting){
+      const level=Math.floor(p.energy), max=Math.floor(p.maxEnergy);
+      return tag+`<section class="gu-work glass gu-rest" aria-label="Отдых">
+        <div class="line work-head"><div class="work-title"><small class="cap">Личное восстановление</small><b class="work-name">Отдыхаете</b></div><b class="rest-value" data-energy="${level}"><span>${n(level)}</span> <small>/ ${n(max)}</small></b></div>
+        <div role="progressbar" aria-label="Энергия" aria-valuemin="0" aria-valuemax="${max}" aria-valuenow="${level}">${meter(p.energy/p.maxEnergy,'blue')}</div>
+        <div class="line rest-rate-row"><b data-rest-rate>${restRate(room,p)}</b><small data-rest-aid ${(p.restAssistUntil??0)>room.now?'':'hidden'}>Помощь напарника</small></div>
+        <small>Энергия возвращается только здесь. Можно встать раньше.</small>
+        <div class="row work-action">${btn('rest:stop','Встать','right','gold',false,'E')}</div></section>`;
+    }
     if(!a){
       if(!near)return tag+`<div class="gu-hint glass">${kbd('WASD')} Движение ${kbd('ПКМ')} Камера ${kbd('E')} Действие</div>`;
       if(near.kind==='coop'){
         const name=LIFTABLES[Number(near.id)-1]?.name||near.label;
         return tag+`<div class="gu-hint glass"><b>${esc(name)}</b>${btn('team','Вместе','people','slate',false,'Q')}</div>`;
       }
+      if(near.kind==='rest')return tag+`<div class="gu-hint glass">${btn('interact','Отдохнуть','power','gold',false,'E')}<small>Здесь возвращается энергия</small></div>`;
       const partner=near.kind==='lift';
       return tag+`<div class="gu-hint glass">${btn('interact',near.label,partner?'gym':'right','gold',false,'E')}${partner?btn('team','Вместе','people','slate',false,'Q'):''}</div>`;
     }
     const ex=a.kind==='exercise'?EXERCISES[Number(a.id)-1]:null;
     this.mode=ex?.mechanic||'timing';
     const item=a.kind==='lift'?LIFTABLES[Number(a.id)-1]:null;
-    const info=ex?preview(p,ex.id,this.load,room.world):null;
-    const terms=info??(item?objectPreview(p,item.id,room.world):null);
-    const reason=info?.reason||((item&&liftPower(p,item.id,room.world)<item.required)?'Нужна мощь '+n(item.required):'');
+    const info=ex?preview(p,ex.id,1,room.world,!room.coop):null;
+    const object=item?objectPreview(p,item.id,room.world):null;
+    const terms=info??object;
+    const ownTempo='pairProgress' in room.world&&!!room.world.pairProgress;
+    const frozen=!!ex&&weightFrozen(p,ex.id);
+    const spent=!!terms&&p.energy<terms.energy;
+    const breathHint='Не хватает энергии. '+restDestination(p,near);
+    const heavy=!!terms&&terms.intensity>=.91;
+    const running=item&&p.liftAttempt?.objectId===item.id?p.liftAttempt:null;
+    const risk=object?.risk;
+    if(item&&object&&(risk||running)){
+      this.mode='timing';
+      const target=running?.target??risk!.target;
+      const window=running?running.expiresAt-running.startedAt:risk!.windowMs;
+      const gap=running?.mustTapBy;
+      const gapWindow=running?.maxGapMs??risk?.maxGapMs??(running&&gap?Math.max(1,gap-running.lastTapAt):0);
+      const clocks=running?(gapWindow>0&&gap?
+        `<div class="risk-clocks">${riskClock(running.expiresAt,window,'Вся серия')}${riskClock(gap,gapWindow,'До срыва',true)}</div>`:
+        riskClock(running.expiresAt,window)):'';
+      const retry=Math.max(0,(p.liftRetryAt??0)-this.serverNow);
+      const rest=Math.max(0,p.lastRep?p.lastRep+object.cooldown-this.serverNow:0);
+      const insufficient=p.energy<object.energy;
+      const failed=!running&&retry>0;
+      const locked=!running&&(insufficient||retry>0||rest>0);
+      const success=!running&&this.feedback==='edge'&&this.feedbackUntil>this.serverNow;
+      const left=running?Math.max(0,running.expiresAt-this.serverNow):failed?retry:rest>0?rest:window;
+      const hint=running?(gapWindow?'Продолжайте нажимать без долгих пауз':'Нажимайте быстро, не удерживайте кнопку'):failed?
+        (this.attemptError||'Вес не пошёл. Дождитесь следующей попытки.') :success?
+        'Снаряд поднят! Награда начислена.' :insufficient?
+        breathHint :rest>0?'Передышка после предыдущего подъёма.':'Начните, когда готовы. Удержание не засчитывается.';
+      const seconds=n(Math.ceil(left/100)/10)+' с';
+      const tap=`<button type="button" class="gb gold risk-press" data-do="repeat" data-risk-tap ${locked?'disabled':''}>
+        <span>${running?'Усилие':failed?'Передышка':rest>0?'Подождите':'Пробовать'}</span>${kbd('ЛКМ')}</button>`;
+      return tag+`<section class="gu-work glass risky ${running?'is-straining':''} ${failed?'is-failed':''} ${success?'is-lifted':''}">
+        <div class="line work-head"><div class="work-title"><small class="cap">Рискованный подход</small><b class="work-name">${esc(item.name)}</b></div>
+          <span class="work-weight"><strong>${n(object.weight)}</strong> кг</span></div>
+        <div class="line risk-facts"><small>Норма силы: ${n(item.required)} · ${n(object.energy)} энергии за успех</small></div>
+        <div class="line risk-count-row"><b>${running?.taps??0} <small>/ ${target} нажатий</small></b><small>${running?'Время на усилие':(failed||rest>0?'До попытки':'Окно')+' · '+seconds}</small></div>
+        ${meter((running?.taps??0)/target,'risk-meter')}
+        ${clocks}
+        ${gapWindow&&!running&&!failed&&!success?`<small class="risk-tempo">Пауза дольше ${n(gapWindow/1000)} с сорвёт подход.</small>`:''}
+        <small class="risk-hint ${failed||insufficient?'red':success?'ok':''}">${esc(hint)}</small>
+        <div class="row work-action">${tap}${running?'':btn('team','Вместе','people','slate',false,'Q')}${btn('stop','Завершить','stop','plain',false,'E')}</div></section>`;
+    }
+    const reason=info?.reason||(item?.teamOnly?'Этот снаряд поднимают вдвоём':(item&&liftPower(p,item.id,room.world)<item.required)?'Нужна мощь '+n(item.required):'');
     const muscles=(ex??item)?.muscles.map(k=>BONUSES[k]).join(' · ');
-    const loads=ex?`<div class="row loads">${([1,2,3] as const).map((v,i)=>{
-      const x=this.load===v&&info?info:preview(p,ex.id,v,room.world);
-      return btn('load:'+v,['Легко','Средне','Тяжело'][i]+' · '+n(x.weight)+' кг',!x.available?'lock':'',this.load===v?'picked':'');
-    }).join('')}</div>`:'';
+    const picking=!!ex&&!!this.weightPending?.changesValue&&this.weightPending.exercise===ex.id;
+    const weights=ex?weightOptions(p,ex.id,room.world):null;
+    const current=info?.weight??0;
+    const candidates=weights?.options.filter(x=>x.available)??[];
+    const hasLess=candidates.some(x=>x.kg<current)||!!weights&&weights.maxSelectableKg>0&&current>weights.maxSelectableKg;
+    const hasMore=candidates.some(x=>x.kg>current);
+    const limiting=weights?.limitingMuscle;
+    const limitation=limiting?esc(BONUSES[limiting]):'';
+    const develop=limiting?({arms:'силу рук',legs:'силу ног',chest:'силу груди',back:'силу спины',
+      stamina:'выносливость',speed:'скорость'} as const)[limiting]:'';
+    // Compact the captions, not the actual bracket values or selected mass.
+    const shortKg=(mass:number)=>mass>=1_000_000?n(mass):kg(mass);
+    const whyText=(massText:(mass:number)=>string)=>!hasMore&&weights?.nextLockedKg&&develop?
+      'Следующий вес: '+massText(weights.nextLockedKg)+' кг. Нужно развить '+develop+'.':
+      limitation?'Ограничивает: '+limitation:'Выберите доступный вес';
+    const rangeText=(massText:(mass:number)=>string)=>weights?(weights.maxSelectableKg<=0?'Вес сейчас недоступен':
+      weights.minKg===weights.maxSelectableKg?'Доступно сейчас: '+massText(weights.maxSelectableKg)+' кг':
+      massText(weights.minKg)+'–'+massText(weights.maxSelectableKg)+' кг доступно · Шаг '+massText(weights.step)+' кг'):'';
+    const why=whyText(shortKg),fullWhy=whyText(kg),range=rangeText(shortKg),fullRange=rangeText(kg);
+    const currentText=kg(current);
+    const stepper=(up:boolean,disabled:boolean)=>`<button type="button" class="gb slate weight-step" data-do="weight:${up?'up':'down'}"
+      aria-label="${up?'Увеличить вес':'Уменьшить вес'}" title="${up?'Увеличить вес (+)':'Уменьшить вес (−)'}" ${disabled?'disabled':''}>${up?'+':'−'}</button>`;
+    const loads=weights&&info?`<div class="weight-select ${frozen?'fixed':''}" role="group" aria-label="Рабочий вес" title="Когда кнопка веса в фокусе: Home: минимум, End: максимум">
+      <div class="row weight-controls">${stepper(false,frozen||picking||!hasLess)}
+        <b class="weight-value ${currentText.length>12?'long':''}" data-kg="${current}" aria-label="Рабочий вес: ${currentText} кг">${currentText} <small>кг</small></b>
+        ${stepper(true,frozen||picking||!hasMore)}</div>
+      <div class="weight-details"><small${range===fullRange?'':' title="'+esc(fullRange)+'"'}>${range}</small>
+        <small${frozen||picking||why===fullWhy?'':' title="'+esc(fullWhy)+'"'}>${frozen?'<span class="weight-lock">Вес зафиксирован · E завершить</span>':picking?'<span class="weight-pending">Подтверждаем вес…</span>':
+          why}</small></div>
+    </div>`:'';
     const cost=terms?`−${n(terms.energy)} энергии · `:'';
     const reward=terms&&'firstBonus' in terms?terms.reward+terms.firstBonus:terms?.reward||0;
     const pending=ex&&p.pendingSync?.exerciseId===ex.id&&room.now-p.pendingSync.at<1500;
     const late=ex?.mechanic==='rhythm'&&(!p.lastRep||room.now-p.lastRep>1450);
-    const hint=reason||(late?'Начните ритм кликом, затем ловите зелёную зону':pending?'Ждём повтор напарника':(terms&&p.energy<terms.energy)?'Восстанавливаем энергию…':ex?moves[ex.mechanic]:'Нажимайте в зелёной зоне');
-    return tag+`<section class="gu-work glass">
-      <div class="line"><b>${esc(a.label)}</b><strong>${n(terms?.weight??0)} кг</strong></div>
-      <div class="line"><small>${muscles}</small><small>Рекорд: ${n(ex?p.totals.personal[ex.id]||0:p.record)} кг</small></div>${loads}
-      <div class="line"><small>${cost}+${n(Math.round(reward))} монет</small><span class="ok">Серия ×${p.combo} · ${this.reps} повт.</span></div>
-      ${bar}<div class="line"><small class="${reason?'red':'sky'}">${esc(hint)}</small><strong>+${n(this.amount)}</strong></div>
-      <div class="row">${reason?'':hold()}${item?btn('team','Вместе','people','slate',false,'Q'):''}${btn('stop','Завершить','stop','plain',false,'E')}</div></section>`;
+    const hint=reason||(spent?breathHint:late?'Начните ритм кликом, затем ловите зелёную зону':pending?'Ждём повтор напарника':ex?moves[ex.mechanic]:'Нажимайте в зелёной зоне');
+    const pace=ownTempo&&terms?`<small class="personal-pace" title="Личный минимальный интервал между повторами">Темп · ${n(terms.cooldown/1000)} с</small>`:'';
+    const loadNote=heavy?'<small class="effort-heavy">Тяжёлая нагрузка</small>':'';
+    const feedback=this.feedbackUntil>this.serverNow?this.feedback:'plain';
+    const note=feedback==='edge'?'На пределе! ':feedback==='critical'?'Крит! ':feedback==='perfect'?'Идеально! ':feedback==='sync'?'Вместе! ':'';
+    return tag+`<section class="gu-work glass ${spent&&!reason?'is-tired':''}">
+      <div class="line work-head"><div class="work-title"><small class="cap">Подход</small><b class="work-name">${esc(a.label)}</b></div>
+        ${ex?'':`<span class="work-weight"><strong>${n(terms?.weight??0)}</strong> кг</span>`}</div>
+      <div class="line work-meta"><small>${muscles}</small>${pace}<small>Рекорд: ${n(ex?p.totals.personal[ex.id]||0:p.record)} кг</small></div>${loads}
+      <div class="line work-info"><small class="work-price">${cost}+${n(Math.round(reward))} монет ${loadNote}</small><span class="work-count">Серия ×${p.combo} · ${this.reps} повт.</span></div>
+      ${bar(this.mode)}<div class="line work-status"><small class="${reason||spent?'red':'sky'}">${esc(hint)}</small><strong class="earn-total ${feedback}">${note}+${n(this.amount)}</strong></div>
+      <div class="row work-action">${reason?'':hold(picking||spent)}${item?btn('team','Вместе','people','slate',false,'Q'):''}${btn('stop','Завершить','stop','plain',false,'E')}</div></section>`;
   }
 }

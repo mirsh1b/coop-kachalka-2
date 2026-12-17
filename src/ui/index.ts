@@ -1,13 +1,16 @@
 import type { Appearance, Anchor, GameAction, GameEvent, GameSettings, PlayerState, RoomState } from '../../shared/types';
-import { btn, esc, icon, kbd, logo, meter, n } from './kit';
+import { btn, esc, icon, kbd, kg, logo, meter, n } from './kit';
 import { Rewards } from './fx';
 import { GymScore } from './audio';
-import { Activity } from './active';
+import { Activity, updateRest } from './active';
+import { cardioPanel, cardioPrompt, updateCardio } from './cardio';
 import { NAV, shortcuts, renderPage, initialFilters, command, summary } from './panels';
 import { objective, powers } from './coach';
-import { zoneById, EVENTS } from '../../shared/rpg';
+import { zoneById, EVENTS, EXERCISES } from '../../shared/rpg';
 import { guestLook, defaultLook, readLook, readSettings } from './preferences';
 import './style.css';
+import './visual.css';
+import manropeLicenseURL from './fonts/Manrope-OFL.txt?url';
 
 export interface UIHooks {
   create(name:string, look?:Appearance):void;
@@ -26,6 +29,12 @@ export interface UIHooks {
 }
 const load=(key:string):string=>{try{return localStorage.getItem('gog.ui.'+key)||''}catch{return ''}};
 const save=(key:string,text:string)=>{try{localStorage.setItem('gog.ui.'+key,text)}catch{/* private mode */}};
+const navigationGroups=[
+  ['Персонаж',['profile','inventory','talents','spec','pets']],
+  ['Зал и мир',['map','shop','gym','contest','team']],
+  ['Прогресс',['quests','achievements','book','stats']],
+  ['Игра',['help']]
+] as const;
 const inputCode=(v:string)=>v.toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,6);
 const titleStatus=(ms:number)=>icon('net')+(ms<0?'<span class="red">Восстановление…</span>':ms===0?'В сети':ms+' мс');
 function mini(p:PlayerState){
@@ -48,6 +57,10 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
   let near:Anchor|null=null, page='', lag=0, home='', panelOrigin='', code=inputCode(hooks.inviteCode()), nick=load('name').slice(0,18);
   let appearance=readLook(load('look')), settings=readSettings(load('settings'));
   let draft={...appearance};
+  const loopback=['127.0.0.1','localhost','[::1]'].includes(location.hostname);
+  type ShareLink={origin:string,name:string,radmin?:boolean};
+  let lan:ShareLink[]|null=null, chosenOrigin='', loadingShare=loopback;
+
   const score=new GymScore(settings,signal);
   root.innerHTML=`<div class="gu-home"></div><div class="gu-hud"></div><div class="gu-overlay"></div><div class="gu-notice" role="status" aria-live="polite"></div><div class="gu-gains"></div>`;
   const get=(cls:string)=>root.querySelector<HTMLElement>('.gu-'+cls)!;
@@ -55,12 +68,40 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
   const gains=new Rewards(get('gains'),settings);
   root.classList.toggle('subtle',!settings.effects);
   const previous=new WeakMap<HTMLElement,string>();
+  let focusReturn:HTMLElement|null=null;
+  let focusReturnAction='';
   const paint=(el:HTMLElement,html:string)=>{
     if(previous.get(el)===html)return;
     const active=document.activeElement;
     const focused=active instanceof HTMLElement&&el.contains(active)?active.dataset:null;
+    const shareFocus=el.contains(active) && active instanceof HTMLInputElement && active.id==='gym-invite-url'
+      ? [active.selectionStart,active.selectionEnd] as const : null;
+    const shareStatus=el.querySelector<HTMLElement>('.invite-status')?.textContent;
+    // Keep only the handful of live HUD gauges across snapshots. Recreating them
+    // drops their transition state; item grids and modal DOM do not use this path.
+    const gauges=el.matches('.gu-profile,.gu-goal,.gu-energy,.gu-active')?
+      Array.from(el.querySelectorAll<HTMLElement>('.meter')):[];
     el.innerHTML=html;
+    if(gauges.length){
+      for(const gauge of Array.from(el.querySelectorAll<HTMLElement>('.meter'))){
+        const index=gauges.findIndex(v=>v.className===gauge.className);
+        if(index<0)continue;
+        const old=gauges.splice(index,1)[0]!;
+        const gaugeFill=gauge.firstElementChild as HTMLElement|null,oldFill=old.firstElementChild as HTMLElement|null;
+        if(!gaugeFill||!oldFill)continue;
+        oldFill.style.cssText=gaugeFill.style.cssText;
+        gauge.replaceWith(old);
+      }
+    }
+    if(shareFocus){
+      const field=el.querySelector<HTMLInputElement>('#gym-invite-url');
+      field?.focus({preventScroll:true});
+      field?.setSelectionRange(...shareFocus);
+    }
+    const status=el.querySelector<HTMLElement>('.invite-status');
+    if(status&&shareStatus)status.textContent=shareStatus;
     previous.set(el,html);
+    if(focused&&Object.hasOwn(focused,'petsHeading'))el.querySelector<HTMLElement>('[data-pets-heading]')?.focus({preventScroll:true});
     if(focused?.do||focused?.filter){
       const items=el.querySelectorAll<HTMLElement>('[data-do]:not(:disabled),[data-filter]');
       for(const item of Array.from(items)){
@@ -73,8 +114,16 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
   let filters={...initialFilters};
   const activity=new Activity(a=>hooks.action(a),display,()=>({room,me,near,blocked:blocked()||lag<0}));
   function put(cls:string,html:string){paint(hud.querySelector<HTMLElement>('.gu-'+cls)!,html)}
+  function hideJoinOriginHelp(){
+    const hint=start.querySelector<HTMLElement>('.join-origin-help');
+    if(hint)hint.hidden=true;
+  }
   function notify(message:string,error=false,validation=false){
     if(!message)return;
+    if(!room&&home==='join'&&message==='Оба места в комнате заняты'){
+      const hint=start.querySelector<HTMLElement>('.join-origin-help');
+      if(hint)hint.hidden=false;
+    }
     if(error)score.cue('error');
     const cached=notices.lastElementChild;
     if(cached?.textContent===message)return;
@@ -83,31 +132,84 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
     if(validation)d.dataset.validation='true';
     notices.append(d);setTimeout(()=>d.remove(),error?4800:3300);
   }
+  function characterOf(p?:PlayerState):'Влад'|'Юля'|undefined{
+    const slot=p?room?.players.findIndex(v=>v.id===p.id):undefined;
+    return slot===0?'Влад':slot===1?'Юля':undefined;
+  }
   function menu(join=false){
     home=join?'join':'main';
     appearance=readLook(load('look'),join?guestLook:defaultLook);
     hooks.preview(appearance);
-    const art=`<div class="gu-brand">${icon('gym')}<b>КООПЕРАТИВ</b><i></i>2 ИГРОКА</div>`;
+    const art=`<div class="gu-brand">${icon('gym')}<b>КООПЕРАТИВ</b><i></i><span>2 ИГРОКА</span></div>`;
+    const prompt=join?'Вход к напарнику':'Старт тренировки';
     start.innerHTML=`<section class="gu-start"><div class="gu-linkstate">${titleStatus(lag)}</div>
       <form class="gu-entry" autocomplete="off">${art}${logo}
+        <p class="gu-tagline">Два напарника. Один зал.</p>
+        <div class="entry-deck" data-entry="${join?'join':'create'}">
+        <div class="entry-intro"><span class="cap">${prompt}</span></div>
+        <p class="entry-role-note">${join?'Второй игрок: Юля. Образ можно настроить в лобби.':'Создатель: Влад · Гость: Юля'}</p>
         <label class="gfield"><span>Никнейм</span><div>${icon('player')}<input maxlength="18" name="name" aria-label="Никнейм" placeholder="Введите никнейм" value="${esc(nick)}" required></div></label>
         ${join?`<label class="gfield"><span>Код комнаты</span><div>${icon('key')}<input aria-label="Код комнаты" name="code" maxlength="6" placeholder="ABC234" value="${esc(code)}" autocapitalize="characters" required></div></label>
+          <p class="join-origin-help" hidden>Уже играли здесь? Откройте прежнее приглашение (тот же IP и порт) в том же профиле браузера.</p>
           ${btn('join','Войти в комнату','right','gold')+btn('home','Назад','back','plain')}`:
           `${btn('create','Создать комнату','add','gold')}${btn('openJoin','Войти по коду','key','slate')}
            ${hooks.hasSave()?btn('resume','Продолжить игру','play','mint'):''}
-           <div class="row">${btn('panel:look','Персонаж','player','plain')+btn('panel:settings','Настройки','setting','plain')}</div>`}
+           <div class="row entry-prefs">${btn('panel:look','Персонаж','player','plain')+btn('panel:settings','Настройки','setting','plain')}</div>`}
+        </div>
       </form></section>`;
   }
+  function sharePanel(){
+    if(!room)return '';
+    if(loadingShare)return '<div class="invite-panel"><small>Проверяем способ приглашения…</small></div>';
+    const usable=lan?.find(v=>v.origin===chosenOrigin)??lan?.[0];
+    const url=usable ? new URL('/?room='+encodeURIComponent(room.code), usable.origin).href : lan ? '' : hooks.inviteURL();
+    const hint=usable?(usable.radmin?'Для друга в вашей сети Radmin VPN.':'Для друга в той же локальной сети.'):lan ?
+      'Сетевой режим включён, но частный IPv4 не найден. Подключитесь к общей сети и обновите страницу.' : loopback ?
+      'Эта ссылка только для второго окна на этом ПК. Для друга в той же сети откройте «Играть по сети.exe» и вернитесь в комнату.' :
+      'В ссылку уже включён код комнаты.';
+    const adapters=lan&&lan.length>1 ? '<label class="invite-adapter">Сеть<select aria-label="Сеть для приглашения" data-invite-adapter>'+
+      lan.map(v=>'<option value="'+esc(v.origin)+'"'+(v===usable?' selected':'')+'>'+esc(v.name+' · '+new URL(v.origin).hostname)+'</option>').join('')+
+      '</select></label>' : '';
+    return '<div class="invite-panel"><small>'+hint+'</small>'+adapters+(url?
+      '<label class="invite-field" for="gym-invite-url">Ссылка в комнату</label>'+
+      '<input id="gym-invite-url" aria-label="Ссылка в комнату" type="text" readonly value="'+esc(url)+'">'+
+      btn('link','Скопировать приглашение','link','slate')+
+      '<small class="invite-status" role="status" aria-live="polite"></small>':'')+'</div>';
+  }
+  if(loopback && location.protocol==='http:')void fetch('/_gym/portable-lobby',{signal,cache:'no-store',credentials:'same-origin',redirect:'error'})
+    .then(async r=>r.ok&&r.headers.get('content-type')?.includes('application/json') ? await r.json() : null)
+    .then(value=>{
+      if(value?.mode==='lan'&&Array.isArray(value.links)){
+        const valid=(v:unknown):v is ShareLink=>{
+          if(!v||typeof v!=='object'||!('name' in v)||!('origin' in v)||typeof v.name!=='string'||typeof v.origin!=='string')return false;
+          try {
+            const u=new URL(v.origin), parts=u.hostname.split('.').map(Number), [a,b]=parts;
+            return u.origin===v.origin&&u.protocol==='http:'&&u.port===location.port&&parts.length===4
+              && parts.every(n=>Number.isInteger(n)&&n>=0&&n<=255)
+              && ((a===26&&'radmin' in v&&v.radmin===true&&v.name==='Radmin VPN')||a===10||(a===172&&b!>=16&&b!<=31)||(a===192&&b===168));
+          } catch {return false}
+        };
+        lan=value.links.filter(valid).slice(0,16);
+      }
+    }).catch(()=>{}).finally(()=>{if(!signal.aborted){loadingShare=false;display()}});
+  else loadingShare=false;
   function lobby(){
     if(!room||!me)return '';
-    const member=(p?:PlayerState)=>p?`<div class="member">${mini(p)}<div><b>${esc(p.name)}</b><small>${!p.online?'Не в сети':p.ready?'Готов':'В зале'}</small></div>${p.online&&p.ready?icon('tick'):''}</div>`:
-      `<div class="member waiting">${icon('people')}Ждём напарника…</div>`;
-    return `<section class="gu-lobby glass"><div class="cap">ЛОББИ <small class="gu-linkstate">${titleStatus(lag)}</small></div>
+    const role=characterOf(me);
+    const member=(p?:PlayerState)=>{
+      if(!p)return `<div class="member waiting">${icon('people')}Ждём напарника…</div>`;
+      const who=characterOf(p);
+      const state=!p.online?'Не в сети':p.ready?(who==='Юля'?'Готова':'Готов'):'В зале';
+      return `<div class="member">${mini(p)}<div class="member-identity">
+        <b>${esc(p.name)}</b><div class="member-meta">${who?'<span class="member-character">'+who+'</span>':''}
+        <small class="${p.online&&p.ready?'is-ready':''}">${state}</small></div></div>${p.online&&p.ready?icon('tick'):''}</div>`;
+    };
+    return `<section class="gu-lobby glass"><div class="cap">${icon('people')} <span>КОМНАТА ТРЕНИРОВКИ</span><small class="gu-linkstate">${titleStatus(lag)}</small></div>
     <div class="code">${esc(room.code)}${btn('copy','Код','copy','square')}</div>
-    ${btn('link','Скопировать приглашение','link','slate')}
+    ${sharePanel()}
     ${member(me)}${member(mate)}
-    ${btn('ready',me.ready?'Отменить готовность':'Я готов','tick',me.ready?'mint':'gold')}
-    <div class="row">${btn('panel:look','Персонаж','player','plain')+btn('panel:settings','Настройки','setting','plain')}</div>
+    ${btn('ready',me.ready?'Отменить готовность':role==='Юля'?'Я готова':'Я готов','tick',me.ready?'mint':'gold')}
+    <div class="row">${btn('panel:look',role==='Юля'?'Настроить Юлю':role==='Влад'?'Настроить Влада':'Персонаж','player','plain')+btn('panel:settings','Настройки','setting','plain')}</div>
     ${btn('leave','Выйти из комнаты','exit','plain')}</section>
     <div class="gu-hint glass">${kbd('WASD')} Размяться до старта</div>`;
   }
@@ -118,23 +220,40 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
     const p=me,b=mate,w=room.world,z=zoneById(p.zone),now=room.now;
     if(!hud.querySelector('.gu-profile')){
       previous.delete(hud);
-      hud.innerHTML=`<div class="gu-profile glass"></div><div class="gu-friend glass"></div>
-        <div class="gu-goal glass"></div><div class="gu-zone glass"></div><div class="gu-energy glass"></div>
+      hud.innerHTML=`<div class="gu-profile glass"></div>
+        <aside class="gu-rail"><div class="gu-friend glass"></div><div class="gu-goal glass"></div></aside>
+        <div class="gu-zone glass"></div><div class="gu-energy glass"></div>
         <section class="gu-active"></section><div class="gu-quick"></div>`;
     }
     hud.classList.toggle('cooperating',!!room.coop&&room.coop.phase!=='invite'&&room.coop.kind!=='marathon');
-    put('profile',`${mini(p)}<div><div class="line"><b>${esc(p.name)}</b><strong>Ур. ${p.level}</strong></div>
-      ${meter(p.xpNext?p.xp/p.xpNext:1)}<small>${esc(p.title)} · ${p.xpNext?n(p.xp)+' / '+n(p.xpNext)+' опыта':'Макс. уровень'}</small>
-      <div class="badge">${icon('coin')}${n(p.money)} ${icon('gym')}${n(p.power)}</div></div>`);
-    put('friend',`<div class="line"><b>${esc(b?.name||'Напарник')}</b><span class="gu-linkstate">${titleStatus(lag)}</span></div>
-      <small>${b?.online?b.zone!==p.zone?'В другом зале':b.lastRep&&now-b.lastRep<1600?'Тренируется':'В сети':'Не в сети'} · Ур. ${b?.level||1} · Мощь ${n(b?.power||0)}</small>
-      <div class="badge">${icon('people')}Дружба · ${w.friendship}</div>`);
-    put('energy',powers(room,p));
+    const paired='pairProgress' in w&&!!w.pairProgress;
+    const xp=p.xpNext?n(p.xp)+' / '+n(p.xpNext)+(paired?' опыта команды':' опыта'):'Макс. уровень';
+    put('profile',`<button type="button" class="hud-profile-link" data-do="nav:profile" aria-label="Открыть прокачку" title="Прокачка · Tab">${mini(p)}</button><div class="hud-identity">
+      <div class="line"><b class="hud-name">${esc(p.name)}</b><strong class="level-chip">${paired?'Пара · ':''}Ур. ${p.level}</strong></div>
+      ${meter(p.xpNext?p.xp/p.xpNext:1,'xp')}<small class="xp-note">${esc(p.title)} <span>·</span> ${xp}</small>
+      <div class="hud-values badge"><b class="stat-coin" title="${paired?'Личные монеты':'Монеты'}">${icon('coin')}${n(p.money)}</b><b class="stat-power" title="${paired?'Общий допуск к весу':'Мощь'}">${icon('gym')}${paired?'<small>Общая сила</small>':''}${n(p.power)}</b></div></div>`);
+    const partnerState=b?.online?b.zone!==p.zone?'В другом зале':b.resting?'Отдыхает':b.cardio?'На кардио':b.lastRep&&now-b.lastRep<1600?'Тренируется':'В сети':'Не в сети';
+    const station=b?.online&&b.weightStation?EXERCISES[b.weightStation-1]:null;
+    const selected=station&&b?(b.weightLocked&&b.lastExercise===station.id?b.lastWeight:undefined)??b.stationWeights?.[station.id]:undefined;
+    const partnerWeight=station&&selected!==undefined?
+      `<small class="partner-weight" data-kg="${selected}" data-station="${station.id}" title="${esc(station.name)} · ${kg(selected)} кг">${icon('gym')} <b>${kg(selected)} кг</b> <span>${b?.weightLocked?'в подходе':'выбрано'}</span></small>`:'';
+    put('friend',`<div class="line"><span class="cap">Напарник</span><span class="gu-linkstate">${titleStatus(lag)}</span></div>
+      <div class="line partner-name"><b class="hud-name">${esc(b?.name||'Напарник')}</b>${paired?'':`<strong class="level-chip">Ур. ${b?.level||1}</strong>`}</div>
+      <small class="partner-data"><span class="partner-status ${b?.online?'online':''}">${partnerState}</span>${paired?
+        (b?.online?`<span class="partner-energy" title="Личная энергия напарника">Энергия ${n(Math.floor(b.energy))} / ${n(Math.floor(b.maxEnergy))}</span>`:''):
+        `<span>Мощь ${n(b?.power||0)}</span>`}</small>
+      ${partnerWeight}<div class="hud-values badge">${icon('people')}<small>Дружба</small><b>${w.friendship}</b></div>`);
+    put('energy',powers(room,p,near));
     const event=EVENTS[w.eventId-1];
-    put('zone',`${icon('map')} ${esc(z.name)} ${event?`<small title="${esc(event.description)}">${esc(event.name)} · ${Math.ceil(Math.max(0,w.eventUntil-w.playTime)/1000)} с</small>`:''}`);
+    put('zone',`${icon('map')} <b class="zone-name">${esc(z.name)}</b> ${event?`<small title="${esc(event.description)}">${esc(event.name)} · ${Math.ceil(Math.max(0,w.eventUntil-w.playTime)/1000)} с</small>`:''}`);
     put('goal',objective(room,p,near));
-    put('quick',btn('nav:shop','Магазин','shop','square')+btn('nav:inventory','Инвентарь','bag','square')+btn('nav:map','Карта','map','square')+btn('nav:team','Дружба','people','square')+btn('nav:help','Меню','menu','square'));
-    put('active',activity.html(room,p,near));activity.connectMeter(hud.querySelector('.gu-active')!);
+    put('quick',btn('nav:shop','Магазин','shop','square')+btn('nav:inventory','Инвентарь','bag','square')+btn('nav:map','Карта','map','square')+btn('nav:pets','Питомцы','pet','square')+btn('nav:team','Дружба','people','square')+btn('nav:help','Меню','menu','square'));
+    const activeView=hud.querySelector<HTMLElement>('.gu-active')!;
+    if(p.cardio){
+      if(!updateCardio(activeView,room,p))put('active',cardioPanel(room,p));
+    }else if(near?.kind==='cardio'&&!room.coop&&!activity.active&&!p.resting)put('active',cardioPrompt(p));
+    else if(room.coop||!updateRest(activeView,room,p))put('active',activity.html(room,p,near));
+    activity.connectMeter(activeView);
   }
   function refreshPanel(){
     if(!room||!me||!NAV.some(v=>v[0]===page))return;
@@ -145,11 +264,23 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
     const wallet=overlay.querySelector<HTMLElement>('.wallet');if(wallet)wallet.textContent=n(me.money);
   }
   function setPage(dest=''){
+    const previousPage=page;
+    if(!previousPage&&dest){
+      const a=document.activeElement;
+      focusReturn=a instanceof HTMLElement&&(start.contains(a)||hud.contains(a))?a:null;
+      focusReturnAction=focusReturn?.dataset.do??'';
+    }
+    const navSwap=NAV.some(v=>v[0]===previousPage)&&NAV.some(v=>v[0]===dest);
     if(dest==='look')draft={...appearance};
     if(page==='look'&&dest!=='look')hooks.preview(appearance);
     page=dest;
     start.inert=hud.inert=!!page;
-    if(!page){overlay.innerHTML='';return}
+    if(!page){
+      overlay.innerHTML='';
+      const fallback=focusReturnAction?Array.from(root.querySelectorAll<HTMLElement>('[data-do]')).find(el=>el.dataset.do===focusReturnAction):null;
+      (focusReturn?.isConnected?focusReturn:fallback)?.focus({preventScroll:true});
+      focusReturn=null;focusReturnAction='';return;
+    }
     activity.release();score.cue('open');
     if(document.pointerLockElement)document.exitPointerLock();
     if(page==='victory'&&room){
@@ -161,14 +292,21 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
       return;
     }
     const item=NAV.find(v=>v[0]===page);
-    const nav=item?`<nav class="gnav">${NAV.map(([id,label,ic,key])=>btn('nav:'+id,label,ic,id===dest?'picked':'plain',false,key)).join('')}
-      ${btn('panel:look','Персонаж','player','plain')+btn('panel:settings','Настройки','setting','plain')+btn('leave','Выйти в меню','exit','plain')}</nav>`:'';
-    const title=item?.[1]||(page==='look'?'Персонаж':'Настройки');
+    const nav=item?`<nav class="gnav" aria-label="Разделы меню">${navigationGroups.map(([group,ids])=>
+      `<section class="nav-group" aria-label="${group}"><p class="nav-group-title" aria-hidden="true">${group}</p>${ids.map(id=>{
+        const entry=NAV.find(v=>v[0]===id)!;
+        return btn('nav:'+id,entry[1],entry[2],id===dest?'picked':'plain',false,entry[3]);
+      }).join('')}${group==='Игра'?btn('panel:look','Внешность','player','plain')+btn('panel:settings','Настройки','setting','plain')+btn('leave','Выйти в меню','exit','plain'):''}</section>`
+    ).join('')}</nav>`:'';
+    const role=characterOf(me);
+    const title=item?.[1]||(page==='look'?(role==='Юля'?'Образ Юли':role==='Влад'?'Образ Влада':'Персонаж'):'Настройки');
     const oldTop=overlay.querySelector('nav')?.scrollTop||0;
-    overlay.innerHTML=`<div class="shade ${dest==='look'?'side':''}" data-do="dismiss">
-    <section class="modal glass ${item?'wide':''}" role="dialog" aria-modal="true" aria-labelledby="modal-heading">
-    <div class="line"><h2 id="modal-heading">${title}</h2>${item?'<span class="badge">'+icon('coin')+'<span class="wallet"></span></span>':''}
-    ${btn('back','Закрыть','close','square')}</div>
+    overlay.innerHTML=`<div class="shade ${dest==='look'?'side':''} ${navSwap?'nav-swap':''}" data-do="dismiss">
+    <section class="modal glass ${item?'wide':page==='look'?'look-panel':''}" role="dialog" aria-modal="true" aria-labelledby="modal-heading">
+    <div class="line panel-head"><div class="panel-title"><span class="panel-emblem">${icon(item?.[2]||(page==='look'?'player':'setting'))}</span>
+      <div><small class="cap">${item?'Меню зала':page==='look'?'Редактор':'Параметры игры'}</small><h2 id="modal-heading">${title}</h2></div></div>
+      ${item?'<span class="badge panel-wallet">'+icon('coin')+'<span class="wallet"></span><small>монет</small></span>':''}
+      ${btn('back','Закрыть','close','square')}</div>
     <div class="body">${nav}<div class="scroll">${item?'':page==='look'?customize():preferences()}</div></div></section></div>`;
     const menu=overlay.querySelector('nav');
     if(menu){menu.scrollTop=oldTop;menu.querySelector('.picked')?.scrollIntoView({block:'nearest'})}
@@ -183,15 +321,26 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
     const toggle=(k:'effects'|'shake',label:string)=>`<label class="setting line">${label}<input type="checkbox" data-set="${k}" ${settings[k]?'checked':''}></label>`;
     return `<div class="setting">Графика<div class="row levels">${choices.map((v,i)=>btn('quality:'+v,['Низкая','Средняя','Высокая'][i]!,'',v===settings.quality?'picked':'')).join('')}</div></div>
       ${slider('sensitivity','Чувствительность мыши',250,25)}${toggle('shake','Тряска камеры')}${toggle('effects','Дополнительные эффекты')}
-      ${slider('sfx','Громкость звуков',100)}${slider('music','Музыка',100)}${btn('back','Готово','tick','gold')}`;
+      ${slider('sfx','Громкость звуков',100)}${slider('music','Музыка',100)}${btn('back','Готово','tick','gold')}
+      <a class="font-credits" href="${esc(manropeLicenseURL)}" target="_blank" rel="noopener">Шрифт Manrope · лицензия</a>`;
   }
   function customize(){
     const color=(k:'skin'|'hair'|'shirt'|'shoes',label:string)=>`<label class="setting line">${label}<input type="color" data-color="${k}" value="${esc(draft[k])}"></label>`;
     const select=(k:'style'|'face'|'accessory',label:string,options:string[])=>`<label class="setting line">${label}<select data-option="${k}">${options.map((v,i)=>`<option value="${i}" ${draft[k]===i?'selected':''}>${v}</option>`).join('')}</select></label>`;
-    return color('skin','Тон кожи')+color('hair','Цвет волос')+select('style','Причёска',['Квифф','Ирокез','Кудри','Ёжик','Бритая голова'])+select('face','Лицо',['Улыбка','Суровое','Удивление'])+select('accessory','Аксессуар',['Нет','Очки','Повязка','Наушники'])+color('shirt','Футболка')+color('shoes','Кроссовки')+btn('saveLook','Сохранить','tick','gold');
+    const role=characterOf(me);
+    const hair=role==='Юля'?['Низкий хвост с пробором','Высокий хвост','Кудрявый пучок','Короткая стрижка','Бритая голова']:
+      ['Квифф','Ирокез','Кудри','Ёжик','Бритая голова'];
+    const note=role?'Справа ваш образ. Напарник увидит изменения после сохранения.':
+      'Это пример. В комнате можно настроить образ своего персонажа.';
+    return `<p class="look-preview-note">${note}</p>`+
+      color('skin','Тон кожи')+color('hair','Цвет волос')+select('style','Причёска',hair)+
+      select('face','Лицо',['Улыбка','Суровое','Удивление'])+select('accessory','Аксессуар',['Нет','Очки','Повязка','Наушники'])+
+      color('shirt','Акцент формы')+color('shoes','Кроссовки')+
+      `<div class="row look-actions">${btn('saveLook','Сохранить образ','tick','gold')}${btn('back','Отмена','back','plain')}</div>`;
   }
   function prefChanged(){root.classList.toggle('subtle',!settings.effects);score.settings(settings);gains.settings(settings);hooks.settings({...settings});save('settings',JSON.stringify(settings))}
   function submit(){
+    hideJoinOriginHelp();
     notices.querySelector('[data-validation]')?.remove();
     nick=nick.trim();
     if(!nick||[...nick].length>18||!/^[\p{L}\p{M}\p{N} _.\-]+$/u.test(nick)){start.querySelector<HTMLInputElement>('[name=name]')?.focus(); notify('Для ника подходят буквы, цифры, пробел и знаки . _ -',true,true);return}
@@ -202,6 +351,21 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
   async function copy(value:string){
     try{await navigator.clipboard.writeText(value);notify('Скопировано')}
     catch{window.prompt('Скопируйте текст: Ctrl+C',value)}
+  }
+  async function copyInvite(){
+    const field=hud.querySelector<HTMLInputElement>('#gym-invite-url');
+    if(!field)return;
+    const status=(text:string)=>{const target=hud.querySelector<HTMLElement>('.invite-status');if(target)target.textContent=text};
+    if(navigator.clipboard?.writeText){
+      try{await navigator.clipboard.writeText(field.value);status('Приглашение скопировано.');return}catch{/* select for manual copy */}
+    }
+    const live=hud.querySelector<HTMLInputElement>('#gym-invite-url');
+    if(!live||live.value!==field.value)return;
+    live.focus({preventScroll:true});
+    live.select();
+    let copied=false;
+    try{copied=document.execCommand('copy')}catch{/* manual fallback */}
+    status(copied?'Приглашение скопировано.':'Ссылка выделена. Нажмите Ctrl+C или выберите «Копировать».');
   }
   function click(act:string){
     const [cmd,arg='']=act.split(':');
@@ -221,13 +385,34 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
       case 'resume':return hooks.resume();
       case 'ready':if(me)hooks.ready(!me.ready);return;
       case 'copy':if(room)void copy(room.code);return;
-      case 'link':void copy(hooks.inviteURL());return;
+      case 'link':void copyInvite();return;
       case 'leave':return hooks.leave();
       case 'interact':return interact();
-      case 'load':return activity.setLoad(Number(arg));
+      case 'weight':if(arg==='up'||arg==='down')activity.changeWeight(arg==='up'?1:-1);return;
       case 'stop':score.cue('rack');return activity.stop();
+      case 'rest':if(me?.resting)hooks.action({type:'stop'});return;
+      case 'cardio':if(arg==='step'||arg==='stop')cardioAction(arg==='step'?'cardioStep':'cardioStop');return;
       case 'team':return team();
       case 'branch':filters.branch=arg;return refreshPanel();
+      case 'progress':{
+        if(page!=='profile'||arg!=='team'&&arg!=='personal')return;
+        filters.progress=arg;refreshPanel();
+        overlay.querySelector<HTMLElement>('.scroll')!.scrollTop=0;
+        overlay.querySelector<HTMLElement>('[data-do="progress:'+arg+'"]')?.focus({preventScroll:true});
+        return;
+      }
+      case 'progressDetail':{
+        if(page!=='profile')return;
+        filters.progressDetail=!filters.progressDetail;refreshPanel();
+        if(filters.progressDetail)overlay.querySelector('.progress-details')?.scrollIntoView({block:'nearest'});
+        return;
+      }
+      case 'pets':{
+        filters.pets=arg==='catalog'?'catalog':'my';refreshPanel();
+        const heading=overlay.querySelector<HTMLElement>('[data-pets-heading]');
+        if(heading){overlay.querySelector('.scroll')!.scrollTop=0;heading.focus({preventScroll:true});}
+        return;
+      }
       case 'nav':panelOrigin='';return setPage(arg);
       case 'panel':panelOrigin=page;return setPage(arg);
       case 'dismiss':case 'back':return back();
@@ -236,16 +421,37 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
     }
   }
   root.addEventListener('submit',e=>{e.preventDefault();submit()},{signal});
+  root.addEventListener('keydown',e=>{
+    if(e.code!=='Space'&&e.code!=='Enter')return;
+    if(e.altKey||e.ctrlKey||e.metaKey)return;
+    const target=e.target instanceof HTMLElement?e.target.closest<HTMLButtonElement>('[data-do="repeat"],[data-do="cardio:step"]'):null;
+    if(!target||target.disabled)return;
+    // Keep an intentional keyboard activation equivalent to one tap, not a jump
+    // or a machine-assisted series of inputs from the OS key-repeat.
+    e.preventDefault();
+    if(!e.repeat)target.click();
+  },{signal});
   root.addEventListener('click',e=>{
     const target=e.target as HTMLElement, b=target.closest<HTMLElement>('[data-do]');
     if(!b||b.matches(':disabled')||(b.dataset.do==='dismiss'&&b!==target))return;
-    if(b.dataset.do!=='repeat')score.cue('click');
+    if(b.dataset.do!=='repeat'&&b.dataset.do!=='cardio:step')score.cue('click');
     if(b.dataset.do==='repeat'&&e.detail===0){activity.press(-1);activity.release(-1)}
     click(b.dataset.do!);
+  },{signal});
+  root.addEventListener('change',e=>{
+    const t=e.target;
+    if(t instanceof HTMLSelectElement&&t.hasAttribute('data-invite-adapter')){
+      chosenOrigin=t.value;display();
+      const adapter=hud.querySelector<HTMLSelectElement>('[data-invite-adapter]');
+      adapter?.focus({preventScroll:true});
+      const status=hud.querySelector<HTMLElement>('.invite-status');
+      if(status)status.textContent='';
+    }
   },{signal});
   root.addEventListener('input',e=>{
     const t=e.target as HTMLInputElement;
     if(t.dataset.filter){filters={...filters,[t.dataset.filter]:t.value};refreshPanel();return}
+    if(t.name==='name'||t.name==='code')hideJoinOriginHelp();
     if(t.name==='name')nick=t.value;
     if(t.name==='code')code=t.value=inputCode(t.value);
     const k=t.dataset.set;
@@ -262,7 +468,7 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
   window.addEventListener('keydown',e=>{
     if(e.ctrlKey||e.altKey||e.metaKey)return;
     if(page&&e.code==='Tab'){
-      const items=Array.from(overlay.querySelectorAll<HTMLElement>('button:not(:disabled),input,select'));
+      const items=Array.from(overlay.querySelectorAll<HTMLElement>('button:not(:disabled),input,select,a[href]'));
       const i=items.findIndex(v=>v===document.activeElement);
       if(i<0||(!e.shiftKey&&i===items.length-1)||(e.shiftKey&&i===0)){
         e.preventDefault();
@@ -274,11 +480,21 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
     if(e.code==='Enter'&&!room&&!page&&e.target instanceof HTMLInputElement){e.preventDefault();submit();return}
     if(e.code==='Escape'){
       if(page)back();
-      else if(room){if(activity.active)activity.stop();else setPage(room.started?'help':'settings')}
+      else if(room){if(me?.cardio)cardioAction('cardioStop');else if(me?.resting)hooks.action({type:'stop'});else if(activity.active)activity.stop();else setPage(room.started?'help':'settings')}
       else if(home==='join')menu();
       return;
     }
     if(!room?.started||blocked())return;
+    if(me?.cardio&&e.code==='Space'){
+      if(!e.defaultPrevented){e.preventDefault();cardioAction('cardioStep')}
+      return;
+    }
+    if(activity.target?.kind==='exercise'&&['Equal','Minus','NumpadAdd','NumpadSubtract'].includes(e.code)){
+      e.preventDefault();activity.changeWeight(e.code==='Equal'||e.code==='NumpadAdd'?1:-1);return;
+    }
+    if(activity.target?.kind==='exercise'&&(e.code==='Home'||e.code==='End')&&e.target instanceof Element&&e.target.closest('.weight-select')){
+      e.preventDefault();activity.changeWeight(e.code==='Home'?'min':'max');return;
+    }
     const next=shortcuts[e.code];
     if(next){e.preventDefault();setPage(next)}
     else if(e.code==='KeyQ')team();
@@ -292,9 +508,17 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
     if(near&&(near.kind==='coop'||near.kind==='lift'))hooks.action({type:'invite',objectId:Number(near.id)});
     else setPage('team');
   }
+  function cardioAction(type:'cardioStart'|'cardioStep'|'cardioStop'){
+    if(!room?.started||!me||blocked())return;
+    if(type!=='cardioStart'&&!me.cardio||type==='cardioStep'&&me.cardio?.interrupted)return;
+    if(lag<0)return notify('Нет связи. Подождите переподключения.',true);
+    hooks.action({type});
+  }
   function interact(){
     if(blocked()||!room||!me)return;
     if(!room.started)return notify('Подтвердите готовность вдвоём');
+    if(me.cardio)return cardioAction('cardioStop');
+    if(me.resting)return hooks.action({type:'rest'});
     if(room.coop&&room.coop.kind!=='marathon'&&room.coop.phase!=='invite')return;
     if(activity.active){score.cue('rack');activity.stop();return}
     if(!near)return notify('Подойдите ближе к снаряду');
@@ -302,12 +526,17 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
       case 'exercise':case 'lift':activity.start(near,me);return;
       case 'coop':return team();
       case 'rest':return hooks.action({type:'rest'});
+      case 'cardio':return cardioAction('cardioStart');
       default:setPage(({portal:'map',shop:'shop',gym:'gym',contest:'contest',pet:'pets',quest:'quests'} as const)[near.kind])
     }
   }
   window.addEventListener('pointerdown',e=>{
     if(!room?.started||blocked()||e.button!==0)return;
     const t=e.target as HTMLElement;
+    if(me?.cardio){
+      if(t.id==='game'&&e.pointerType!=='touch')cardioAction('cardioStep');
+      return;
+    }
     if(t.closest('[data-do="repeat"]')||t.id==='game'&&e.pointerType!=='touch')activity.press(e.pointerId)
   },{signal});
   for(const key of ['pointerup','pointercancel'] as const)window.addEventListener(key,e=>activity.release(e.pointerId),{signal});
@@ -342,8 +571,11 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
     for(const e of list){
       if(e.playerId&&e.playerId!==me?.id)continue;
       score.event(e);gains.event(e);
-      if(e.type==='train'||e.type==='lift')activity.reward(e.money||0);
-      else if(e.type!=='level'&&e.type!=='unlock'&&e.type!=='victory')notify(e.message,e.type==='error');
+      if(e.type==='train'||e.type==='lift')activity.reward(e.money||0,e.message.startsWith('На пределе!')?'edge':e.critical?'critical':e.perfect?'perfect':e.message==='Синхронно!'?'sync':'plain');
+      else if(e.type!=='level'&&e.type!=='unlock'&&e.type!=='victory'){
+        if(e.type==='error')activity.failed(e.objectId,e.message);
+        notify(e.message,e.type==='error');
+      }
     }
   }
   function nearby(anchor:Anchor|null){if(anchor?.id===near?.id&&anchor?.kind===near?.kind)return;near=anchor;activity.moved(near);display()}

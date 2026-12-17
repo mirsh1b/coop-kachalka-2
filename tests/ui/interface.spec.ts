@@ -28,7 +28,7 @@ for(const [width,height] of [[1366,768],[1920,1080],[2560,1440]]) {
       await page.locator('[data-do="resume"]').click();
       await expect(page.locator('.gu-profile')).toBeVisible({timeout:15000});
       await expect(page.locator('#veil')).toBeHidden({timeout:15000});
-      const boxes=await page.locator('.gu-hud > .glass, .gu-quick, .gu-active > .glass').evaluateAll(nodes=>
+      const boxes=await page.locator('.gu-hud > .glass, .gu-rail > .glass, .gu-quick, .gu-active > .glass').evaluateAll(nodes=>
         nodes.filter(el=>el.clientWidth).map(el=>{
           const {left,right,top,bottom}=el.getBoundingClientRect();
           return {left,right,top,bottom,name:el.className};

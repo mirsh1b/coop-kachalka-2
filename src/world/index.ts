@@ -2,8 +2,12 @@ import * as T from 'three'
 import type {Anchor,GameSettings,RoomState} from '../../shared/types/index'
 import {Form, TAU, disposeObject, chrome, gold, ink, white, graphite} from './art'
 import {arena, lettering, type Stage} from './architecture'
-import {dumbbell,makeLift} from './lift'
-import {station,deliveryCrate} from './stations'
+import {makeLift} from './lift'
+import {attachStationLoads} from './station-loads'
+import {heldLiftSize,shelfDeck,shelfOffset} from './lift-scale'
+import {station,deliveryCrate,teamBarHalf} from './stations'
+import {restSign} from './rest-sign'
+import {cardioLane} from './cardio-visual'
 import {createRoomProgress,unlockedExercises} from '../../shared/rpg'
 import {climate} from './sky'
 import {createChallenge} from './challenge'
@@ -32,11 +36,13 @@ function setup(scene:T.Scene,zone:number,anchors:Anchor[],level:number,available
   const rim=new T.DirectionalLight(style.rim,.84)
   rim.position.set(6,5,-12)
   root.add(hemi,sun,rim)
-  const accent=new T.PointLight(style.point,27,10,2)
-  accent.position.set(0,4.7,-2)
+  const accent=new T.PointLight(style.point,zone>=10?9:27,10,2)
+  if(zone>=10)accent.position.set(-2.2,5.8,2.6)
+  else accent.position.set(0,4.7,-2)
   if(interior||zone>=10)root.add(accent)
 
-  const shelf: {model:T.Group,anchor:Anchor,y:number}[]=[]
+  const loads=attachStationLoads(root)
+  const shelf: {model:T.Group,anchor:Anchor}[]=[]
   const restingBars:{id:number,mesh:T.Mesh}[]=[]
   const service=serviceStyle(zone)
   const gate=anchors.find(a=>a.kind==='coop')
@@ -48,25 +54,35 @@ function setup(scene:T.Scene,zone:number,anchors:Anchor[],level:number,available
       continue
     }
     station(s.structure,s.light,a,zone)
+    let shaft:T.Mesh|undefined
     if(a.kind==='exercise'&&[4,5,6,12,13,17].includes(+a.id)){
       const b=new Form()
       if(+a.id===12)b.box(0,.68,.682,.665,.517,.059,0x343b57,0,-.183)
       else if(+a.id===13) b.rod([0,2,.341],[0,1.644,.341],.025,ink).rod([-.532,1.644,.341],[.532,1.644,.341],.043,chrome)
-      else dumbbell(b,+a.id===17?1.38:1,true,0xb53f45)
+      else {
+        const half=+a.id===17?teamBarHalf:1.013
+        b.rod([-half,0,0],[half,0,0],.035,chrome)
+        for(const d of [-1,1]){
+          b.cyl(d*(half-.021),0,0,.066,.044,gold,undefined,10,Math.PI/2)
+          b.cyl(d*(half-.50),0,0,.058,.044,graphite,undefined,10,Math.PI/2)
+        }
+      }
       const mesh=b.mesh()
       if(+a.id===12||+a.id===13) mesh.position.set(a.x,0,a.z)
       else mesh.position.set(a.x,+a.id===5?1.46:+a.id===6?.26:.94,a.z-.306)
       mesh.name='Снаряд на стойке '+a.id
       restingBars.push({id:+a.id,mesh})
+      shaft=mesh
       root.add(mesh)
     }
+    if(a.kind==='exercise')loads.add(a,shaft)
     if(a.kind==='lift') {
       const id=+a.id
-      const model=makeLift(id,id<=8?.68:1.27)
-      const y=.576+model.userData.halfHeight
-      model.position.set(a.x,y,a.z)
+      const model=makeLift(id,heldLiftSize(id))
+      const y=shelfDeck+model.userData.halfHeight
+      model.position.set(a.x,y,a.z+shelfOffset(id))
       root.add(model)
-      shelf.push({anchor:a,model,y})
+      shelf.push({anchor:a,model})
     }
     if(a.kind==='shop') {
       const wall=service.variant==='street'?0xa43831:service.shell
@@ -74,6 +90,8 @@ function setup(scene:T.Scene,zone:number,anchors:Anchor[],level:number,available
       for(const d of [-1,1])s.structure.box(a.x+d*.67,2.117,z,.057,.414,.057,service.trim)
       s.structure.box(a.x,2.419,z,1.975,.48,.073,service.trim)
       lettering(root,'МАГАЗИН',a.x,2.419,z,1.908,.433,zone===10?ink:white,wall,0,.086)
+    }else if(a.kind==='rest') {
+      restSign(s.structure,root,a)
     }else if(a.kind==='portal') {
       s.structure.box(a.x,2.575,a.z,2.228,.525,.528,ink)
       lettering(root,'КАРТА МИРА',a.x,2.575,a.z,2.16,.504,white,ink,0,.547)
@@ -84,6 +102,17 @@ function setup(scene:T.Scene,zone:number,anchors:Anchor[],level:number,available
       }
       s.structure.box(a.x,2.315,a.z-.161,1.959,.488,.104,ink)
       lettering(root,'ТУРНИР',a.x,2.315,a.z-.161,1.9,.452,gold,ink,0,.121)
+    }else if(a.kind==='cardio'){
+      // The label belongs to the compact motor cover, not to an upright in
+      // the lens path. Use the same transforms as the two running poses.
+      for(let slot=0;slot<2;slot++){
+        const lane=cardioLane(a,slot),lead=.743
+        const x=lane.x+Math.sin(lane.yaw)*lead,z=lane.z+Math.cos(lane.yaw)*lead
+        const fascia=new T.Group();fascia.position.set(x,.283,z);fascia.rotation.y=lane.yaw
+        fascia.rotateX(-Math.PI/2)
+        lettering(fascia,'КАРДИО',0,0,0,.643,.118,white,0x174841)
+        root.add(fascia)
+      }
     }else if(zone===1&&a.kind==='exercise'&&a.id==='1'){
       const z=a.z-.168
       for(const d of [-1,1])s.structure.box(a.x+d*.439,1.091,z,.041,.593,.058,graphite)
@@ -118,7 +147,7 @@ function setup(scene:T.Scene,zone:number,anchors:Anchor[],level:number,available
       accent.visible=settings.quality!=='low'
       effects=settings.effects&&settings.quality!=='low'
     },
-    update(dt:number,time:number,room:RoomState,training?:Anchor|null) {
+    update(dt:number,time:number,room:RoomState,training?:Anchor|null,localId?:string) {
       if(effects)for(const step of s.animate)step(time)
       const action=room.coop?.zone===zone?room.coop:null
       const engaged=action&&action.phase!=='invite'
@@ -127,14 +156,15 @@ function setup(scene:T.Scene,zone:number,anchors:Anchor[],level:number,available
         bar.mesh.visible=!(training?.kind==='exercise'&&+training.id===bar.id)
           && !room.players.some(p=>p.zone===zone && p.lastExercise===bar.id && room.now-p.lastRep<1350)
       }
+      loads.update(dt,room,zone,training,localId)
+      const displayed=scene.userData.playerLiftDisplays as Set<number>|undefined
       for(const row of shelf){
-        row.model.visible=!(training?.kind==='lift' && training.id===row.anchor.id)
-          && !(engaged && action.objectId===+row.anchor.id)
-          && !room.players.some(p=>p.zone===zone && p.lastObject===+row.anchor.id && room.now-p.lastRep<1120)
-        if(effects){
-          row.model.position.y=row.y+.046*Math.sin(time*1.94+row.anchor.x)
-          row.model.rotation.y=-.49+Math.sin(time*.743+row.anchor.z)*.35
-        }
+        const id=+row.anchor.id
+        const hasHolder=displayed?displayed.has(id):
+          (training?.kind==='lift' && training.id===row.anchor.id)
+          || room.players.some(p=>p.zone===zone && ((p.liftAttempt?.objectId===id && room.now<p.liftAttempt.expiresAt)
+            || (p.lastObject===id && room.now-p.lastRep<1120)))
+        row.model.visible=!hasHolder && !(engaged && action.objectId===id)
       }
     },
     dispose() {
@@ -152,14 +182,14 @@ export function createWorld(scene:T.Scene,zone:number,anchors:Anchor[],initial?:
   let current=setup(scene,zone,anchors,level,zone===0?unlockedExercises(0,initial?.world??createRoomProgress()):undefined)
   return {
     settings(settings:GameSettings) {config=settings;current.settings(settings)},
-    update(dt:number,time:number,room:RoomState,training?:Anchor|null) {
+    update(dt:number,time:number,room:RoomState,training?:Anchor|null,localId?:string) {
       if(zone===0&&room.world.gymLevel!==level){
         level=room.world.gymLevel
         current.dispose()
         current=setup(scene,zone,anchors,level,unlockedExercises(zone,room.world))
         if(config)current.settings(config)
       }
-      current.update(dt,time,room,training)
+      current.update(dt,time,room,training,localId)
     },
     dispose(){current.dispose()}
   }

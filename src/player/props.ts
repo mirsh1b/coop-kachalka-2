@@ -1,7 +1,9 @@
-import { Group, Object3D, Scene, Vector3 } from 'three'
+import { Box3, Group, MathUtils, Object3D, Scene, Vector3 } from 'three'
 import { disposeObject, Form } from '../world/art'
 import { makeLift } from '../world/lift'
-import { machine } from '../world/stations'
+import {createWeightVisual,type WeightKind} from '../world/load-appearance'
+import { heldLiftSize,shelfDeck,shelfOffset } from '../world/lift-scale'
+import { machine, teamLaneHalf } from '../world/stations'
 import type { Avatar } from './avatar'
 import type { Anchor } from '../../shared/types'
 import type { Cue } from './pose'
@@ -11,66 +13,164 @@ const handCenter=new Vector3()
  * The room retains ownership of its rack and shared platform. */
 export class Props {
   private weight?:Group
+  private equipmentKey=''
+  private loads:ReturnType<typeof createWeightVisual>[]=[]
+  private rigLoad=new Group()
+  private loadBasis={base:0,step:0}
   private weightId=-1
+  private home=new Vector3()
+  private halfY=0
+  private lip=0
+  private pivot=.576
+  private span=.205
+  private rig?:Group
+  private prepare(id:number){
+    if(id===this.weightId)return
+    if(this.rig)disposeObject(this.rig)
+    this.weight=makeLift(id,heldLiftSize(id));this.weightId=id
+    this.rig=new Group();this.rig.name='Предмет в движении '+id;this.rig.add(this.weight)
+    const size=new Box3().setFromObject(this.weight).getSize(new Vector3())
+    this.halfY=this.weight.userData.halfHeight??size.y*.5
+    const small=id<=3
+    this.pivot=small?shelfDeck+this.halfY*.85:shelfDeck-.026
+    this.lip=small?0:size.z*.5+.074
+    this.span=small?Math.min(.185,Math.max(.042,size.x*.46)):.216
+    if(!small){
+      // A load-bearing cradle extends from the near-bottom edge to the same
+      // horizontal handles used by the actor. A bus and a kettlebell can share
+      // contact anchors without being resized to fit a human forearm.
+      const m=new Form(),y=this.pivot-shelfDeck-this.halfY
+      m.rod([-.285,y,-this.lip],[.285,y,-this.lip],.021,0xc0c7ca)
+      for(const s of [-1,1]){
+        m.rod([s*.218,y,-this.lip],[s*.218,y+.033,-size.z*.20],.014,0x596275)
+        m.rod([s*.112,y,-this.lip],[s*.249,y,-this.lip],.026,0x35384e)
+      }
+      this.rig.add(m.mesh())
+    }
+    this.rig.visible=false;this.scene.add(this.rig)
+  }
   private twin?:Object3D
   private twinId=-1
+  private twinStack?:ReturnType<typeof createWeightVisual>
   private starboard=false
   pairCenter?:number
-  constructor(private scene:Scene){}
+  constructor(private scene:Scene){this.rigLoad.visible=false;this.rigLoad.name='Оснастка спортсмена';scene.add(this.rigLoad)}
+  private equipment(avatar:Avatar,c:Cue,dt:number){
+    const ex=c.exercise,kg=c.stationKg||0
+    const dual=ex===1||ex===2||ex===3||ex===14||ex===15,bar=ex===4||ex===5||ex===6||ex===17
+    if(!kg||(!dual&&!bar)){this.rigLoad.visible=false;return}
+    const kind:WeightKind=ex===1?'dial':dual?'hand':'bar',side=(c.link===1?-1:c.link===-1?1:0) as -1|0|1
+    const key=kind+'|'+ex+'|'+side
+    if(this.equipmentKey!==key){
+      for(const visual of this.loads)visual.dispose()
+      this.loads.length=0;this.equipmentKey=key
+      for(let i=0;i<(dual?2:1);i++){
+        const visual=createWeightVisual(kind,{side:bar?side:0,label:!dual||i===0,
+          start:bar?(ex===17?(side?teamLaneHalf-.36:.27):.49):.091,radius:bar?(ex===17?.148:.184):.096})
+        this.loads.push(visual);this.rigLoad.add(visual.root)
+      }
+    }
+    this.rigLoad.visible=true;this.rigLoad.userData.station=ex;this.rigLoad.userData.owner=c.owner
+    this.rigLoad.position.copy(avatar.root.position)
+    this.rigLoad.quaternion.copy(avatar.root.quaternion)
+    const p=avatar.pose,[a,b]=p.hands
+    this.loadBasis.base=c.ratedKg||kg;this.loadBasis.step=c.loadStep||this.loadBasis.base*.5
+    for(const [i,v] of this.loads.entries()){
+      v.update(kg,this.loadBasis.base,dt,0,c.owner||'',this.loadBasis)
+      if(dual){
+        v.root.position.copy(p.hands[i])
+        if(ex===1){
+          v.root.scale.setScalar(.168)
+          v.root.position.y+=.018;v.root.position.z+=.049
+          v.root.rotation.set(0,i?-.20:.20,0)
+        }else{
+          v.root.scale.setScalar(1)
+          // Both hand rigs use the actual posed wrist orientation. Hammer curls
+          // turn their plates vertically, without turning a second fake shaft.
+          v.root.rotation.set(avatar.handTilt[i],0,ex===3?Math.PI/2:0,'XYZ')
+        }
+      }else {
+        v.root.position.lerpVectors(a,b,.5)
+        v.root.scale.setScalar(1);v.root.rotation.set(0,0,0)
+      }
+    }
+  }
   /** Only the guest moves to the second lane when two athletes use the same station. */
-  place(position:Vector3,a:Anchor,c:Cue,slot:number,shared:boolean){
+  place(position:Vector3,a:Anchor,c:Cue,slot:number,shared:boolean,lateBulk=0){
     const id=c.exercise
     const twin=slot===1 && shared
     // Keep side-by-side singles out of the next machine and out of the
     // portal lane. The rear-most row grows toward the inside of the room.
-    const spacing=a.x<=-5?2.16:-2.16
+    const spacing=(a.x<=-5?1:-1)*(2.16+(shared?.47*lateBulk:0))
     const sign=slot===1?1:-1
     const handheld=id===1||id===2||id===3||id===15||c.lift>0
     this.pairCenter=shared?a.x+(handheld||id===17||id===18?0:spacing*.5):undefined
     position.set(a.x,id===10?.14:0,a.z)
     this.starboard=false
-    if(id===17||id===18){
-      position.x+=sign*.6
+    if(c.lift){
+      this.prepare(c.lift);const edge=shelfOffset(c.lift);this.home.set(a.x,shelfDeck+this.halfY,a.z+edge)
+      c.gripBase=this.pivot;c.gripSpan=this.span
+      // Toes remain outside the solid display plinth. The reach comes from a
+      // modest forward hinge, not from moving the shoes through the pedestal.
+      c.gripReach=Math.max(.47,.915+edge-this.lip)
+      position.z+=edge-this.lip-c.gripReach
+      // A second lifter moves into a separate lane only after taking the load;
+      // both copies agree with the original shelf transform at first contact.
+      if(shared)position.x+=sign*(.61+.47*lateBulk)*(c.liftHeight??0)
+    }else if(id===17||id===18){
+      position.x+=sign*teamLaneHalf
       if(id===18)position.y=.083
     }else if(handheld){
       // Stay on the inside whenever the fixture is against the back wall.
       position.z+=a.z>7?-a.radius-.42:a.radius+.42
-      if(shared)position.x+=sign*.643
+      if(shared)position.x+=sign*(.643+.52*lateBulk)
     }else if(twin){
       this.starboard=true
       position.x+=spacing
       if(id!==this.twinId){
+        this.twinStack?.dispose();this.twinStack=undefined
         if(this.twin)disposeObject(this.twin)
         const model=new Form()
-        machine(model,id)
-        this.twin=model.mesh()
+        const stacked=id===12||id===13||id===16
+        machine(model,id,stacked)
+        const assembly=new Group();assembly.add(model.mesh());this.twin=assembly
+        if(stacked){
+          this.twinStack=createWeightVisual('stack')
+          this.twinStack.root.position.set(0,id===16?.281:.173,id===16?.088:-.485);assembly.add(this.twinStack.root)
+        }
         this.twinId=id
         this.scene.add(this.twin)
       }
       this.twin!.position.set(position.x,0,position.z)
     }
   }
-  update(avatar:Avatar,c:Cue){
+  update(avatar:Avatar,c:Cue,dt=1/60){
+    this.equipment(avatar,c,dt)
     if(this.twin)this.twin.visible=this.starboard&&c.exercise===this.twinId
-    const id=c.lift
-    if(this.weight)this.weight.visible=id!==0
-    if(!id)return
-    if(id!==this.weightId){
-      if(this.weight)disposeObject(this.weight)
-      const width=id<=3?.359:id<9?.536:id<17?.865:id<32?1.27:1.55
-      this.weight=makeLift(id,width)
-      this.weightId=id
-      this.scene.add(this.weight)
+    if(this.twinStack&&this.twin?.visible&&c.stationKg){
+      this.loadBasis.base=c.ratedKg||c.stationKg;this.loadBasis.step=c.loadStep||this.loadBasis.base*.5
+      this.twinStack.update(c.stationKg,this.loadBasis.base,dt,Math.sin(Math.PI*c.phase)**2*.23,c.owner||'',this.loadBasis)
     }
-    const model=this.weight!
+    const rig=this.rig, h=c.liftHeight??0
+    if(!rig)return
+    rig.visible=c.lift===this.weightId&&h>.00002
+    if(!rig.visible)return
+    this.scene.userData.playerLiftDisplays?.add(this.weightId)
     const [a,b]=avatar.pose.hands
     handCenter.lerpVectors(a,b,.5)
-    handCenter.y+=model.userData.halfHeight+.022
-    model.position.copy(handCenter).applyQuaternion(avatar.root.quaternion).add(avatar.root.position)
-    model.rotation.y=avatar.root.rotation.y
+    handCenter.y+=this.halfY+shelfDeck-this.pivot
+    handCenter.z+=this.lip
+    handCenter.applyQuaternion(avatar.root.quaternion).add(avatar.root.position)
+    const coupling=MathUtils.smoothstep(h,0,.063)
+    rig.position.lerpVectors(this.home,handCenter,coupling)
+    rig.position.y=Math.max(this.home.y,rig.position.y)
+    rig.rotation.y=avatar.root.rotation.y*coupling
   }
   dispose(){
-    if(this.weight)disposeObject(this.weight)
+    for(const visual of this.loads)visual.dispose()
+    this.loads.length=0;this.rigLoad.removeFromParent()
+    if(this.rig)disposeObject(this.rig)
+    this.twinStack?.dispose()
     if(this.twin)disposeObject(this.twin)
   }
 }

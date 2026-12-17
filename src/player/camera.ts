@@ -1,15 +1,21 @@
 import { MathUtils, Vector3, type PerspectiveCamera } from 'three'
+import {arenaWalkRadius} from '../../shared/world/layout'
+import { epicLift, heldLiftSize } from '../world/lift-scale'
 import { deltaAngle, ease } from './movement'
 import type { Controls } from './controls'
 import type { Anchor } from '../../shared/types'
 const position=new Vector3()
+const wideAngles:Readonly<Record<number,number>>={39:56,41:61,46:61,49:56,56:68,60:71}
 /** Contract arm before a wall, then tilt it up. Keeping the focal point fixed
  * avoids the camera jumping through the player when walking into a corner. */
-export function boom(out:Vector3,focus:Vector3,yaw:number,pitch:number,zoom:number,fixtures:Anchor[],ignore?:Anchor){
+export function boom(out:Vector3,focus:Vector3,yaw:number,pitch:number,zoom:number,fixtures:Anchor[],ignore?:Anchor,zone=1){
   const u=Math.sin(yaw),v=Math.cos(yaw)
   const wallX=(11.55-Math.sign(u)*focus.x)/Math.max(.00001,Math.abs(u))
   const wallZ=(11.55-Math.sign(v)*focus.z)/Math.max(.00001,Math.abs(v))
-  let range=Math.max(.08,Math.min(wallX,wallZ,zoom*Math.cos(pitch)))
+  const radius=arenaWalkRadius(zone)
+  const dot=focus.x*u+focus.z*v,r=radius+.65
+  const wall=radius>0?Math.max(.08,-dot+Math.sqrt(Math.max(0,dot*dot+r*r-focus.x*focus.x-focus.z*focus.z))):Math.min(wallX,wallZ)
+  let range=Math.max(.08,Math.min(wall,zoom*Math.cos(pitch)))
   let rise=Math.max(zoom*Math.sin(pitch),2.56-range)
   for(const a of fixtures){
     if(a===ignore || a.kind==='coop' || a.kind==='rest') continue
@@ -33,10 +39,23 @@ export class Orbit {
   private pitch=.42
   private zoom=5
   private initialized=false
+  private zone=-1
+  private viewRevision=0
+  private reveal=0
+  private watched=0
   constructor(private camera:PerspectiveCamera){}
-  follow(dt:number,input:Controls,target:Vector3,mass:number,anchors:Anchor[],coop:boolean,exercise?:Anchor,objectId=0,advancing=false,record=0,showcase?:number,shake=true,progress=0,pairCenter?:number,partner?:{x:number,z:number}){
+  follow(dt:number,input:Controls,target:Vector3,mass:number,anchors:Anchor[],coop:boolean,exercise?:Anchor,objectId=0,advancing=false,record=0,showcase?:number,shake=true,progress=0,pairCenter?:number,partner?:{x:number,z:number},stature=0,zone=1){
     this.goal.copy(target)
+    if(this.zone!==zone){this.zone=zone;this.reveal=0;this.watched=0;this.viewRevision=input.cameraRevision||0}
+    const manual=(input.cameraRevision||0)!==this.viewRevision
+    const dist=Math.hypot(target.x,target.z+2)
+    const gateView=Math.abs(deltaAngle(input.yaw,Math.atan2(target.x,target.z+2)))<.76
+    const roomIntro=zone>=11&&!manual&&!exercise&&!coop&&showcase===undefined&&dist<8.5&&gateView
+    if(roomIntro)this.watched=Math.min(1,this.watched+dt)
+    const want=roomIntro?(1-MathUtils.smoothstep(dist,5.5,8.5))*MathUtils.smoothstep(this.watched,.10,.9):0
+    this.reveal+=(want-this.reveal)*ease(want>this.reveal?2.45:4.2,dt)
     let yaw=input.yaw,pitch=input.pitch,zoom=input.zoom+mass*1.35
+    let trainingFov=52
     this.goal.y+=1.02+mass*.13
     if(coop){
       this.goal.x=0
@@ -49,6 +68,8 @@ export class Orbit {
       yaw=advancing?Math.PI+.20:earth?-.018:giant?-.19:.15
       pitch=advancing?.39:earth?-.081:giant?.015:.175
       zoom=earth?8.66+lift*1.99:giant?7.53+lift*.71:advancing?6.1:6.28
+      const epic=advancing?undefined:epicLift(objectId)
+      if(epic){this.goal.y=epic.aimY+lift*.22;yaw=-.047;pitch=epic.pitch;zoom=epic.distance+lift*.9}
     }else if(exercise){
       const id=exercise.kind==='exercise'?Number(exercise.id):0
       const floor=id===4||id===7||id===17
@@ -81,11 +102,14 @@ export class Orbit {
       if(id===17||id===18){
         this.goal.x=exercise.x
         this.goal.z=exercise.z
-        this.goal.y=id===17?.49:.91
+        this.goal.y=id===17?.31:.91
         const rear=exercise.z>7
+        // Hold both athletes and the long shared bar above the training UI
+        // without shortening the bodies or changing the bench contacts.
+        if(id===17)this.goal.z+=(rear?-1:1)*.37
         yaw=rear?Math.PI-.24:.21
         pitch=id===17?.48:.23
-        zoom=(id===17?4.6:5.34)+mass*.58
+        zoom=(id===17?5.39:6.11)+mass*.58
       }
       if(exercise.kind==='lift'){
         // Shoot down the gaps between consecutive display stands. A fixed
@@ -109,10 +133,58 @@ export class Orbit {
         else if(exercise.z===0)yaw=pair?.33:-1.31
         else if(exercise.z< -7)yaw=pair?-.43:-1.31
         else yaw=pair?.31:-.86
+        // A three-quarter side view shows the contact instead of perfectly
+        // overlaying the bottle on the face. Keep the inside corridor clear.
+        if(pickup<=8)yaw=(exercise.z>7?-.73:-.86)
+        if(heldLiftSize(pickup)>1.9){
+          const size=heldLiftSize(pickup);this.goal.y=1.28+size*.125
+          this.goal.z+=.42;zoom=5.1+size*.72;pitch=.21
+          yaw=exercise.z < -6?-.89:-.75
+        }
       }
-      if(record>0){
-        yaw+=Math.sin(record*Math.PI)*(exercise.kind==='lift'?.036:.21)
+      if(exercise.kind==='cardio'){
+        // Shoot across the belts, not at the sign over the consoles. Its
+        // side view leaves both the figure and the cadence panel legible.
+        yaw=-1.52;pitch=.21;zoom=4.36+mass*.54
+        this.goal.y=.68
+      }
+      if(record>0&&exercise.kind!=='lift'){
+        yaw+=Math.sin(record*Math.PI)*.21
         zoom-=Math.sin(record*Math.PI)*.135
+      }
+      // For single free-weight reps use a mild three-quarter portrait:
+      // the back hand and the implement stay separated in silhouette.
+      if(pairCenter===undefined && [1,2,3].includes(id)&&exercise.z<=7){
+        yaw+=exercise.x<0?.075:-.075;zoom-=.12;this.goal.y-=.065
+      }
+      if(id){
+        const narrow=MathUtils.smoothstep(1.22-this.camera.aspect,0,.54)
+        const grown=MathUtils.smoothstep(stature,.07,1.09)
+        const pair=pairCenter!==undefined||id===17||id===18
+        const large=[10,14,16].includes(id)
+        // The entire repetition is framed once, not chased by the lens.
+        // On tall screens leave width for both lanes before shifting the view up.
+        trainingFov+=narrow*(pair?18:9)
+        if(pair&&(id===11||id===12))trainingFov+=narrow*8
+        if(pair)zoom+=narrow*.62
+        if(large){
+          const rear=exercise.z>7
+          if(id===14){
+            this.goal.y=Math.max(this.goal.y,1.34+.42*grown)
+            pitch=.225;zoom=Math.max(zoom,5.80+stature*.42)
+            if(rear)yaw=Math.PI+.32
+          }else if(id===10){
+            this.goal.y=Math.max(this.goal.y,1.03+.48*grown)
+            pitch=.20;zoom=Math.max(zoom,4.80+stature*.42)
+            if(rear)yaw=Math.PI+.48
+          }else{
+            this.goal.y=Math.max(this.goal.y,1.18+.16*grown)
+            this.goal.z=target.z-.37
+            pitch=.23;zoom=Math.max(zoom,5.30+stature*.42)
+            if(rear)yaw=Math.PI+.55
+          }
+          trainingFov+=4+grown*(id===14?9:5)+narrow*(id===14?11:5)
+        }
       }
     }else if(showcase!==undefined){
       yaw=showcase+.23
@@ -128,15 +200,30 @@ export class Orbit {
       this.goal.x+=offset*u
       this.goal.z+=offset*v
     }
-    const a=this.initialized?ease(showcase===undefined?10:6.7,dt):1
+    if(this.reveal>.001&&!coop&&!exercise){
+      this.goal.y+=this.reveal*.70;pitch+=(-.055-pitch)*this.reveal;zoom+=this.reveal*2.15
+    }
+    if(!coop){
+      const onBench=exercise?.kind==='exercise'&&[4,7,17].includes(Number(exercise.id))
+      const sitting=!exercise&&showcase!==undefined
+      this.goal.y+=stature*(exercise?.kind==='lift'?.36:onBench?.22:exercise?.kind==='exercise'?.30:sitting?.38:.53)
+      zoom+=stature*(onBench?.80:exercise?.kind==='lift'?1.29:exercise||sitting?1.04:.75)
+    }else if(!advancing&&!epicLift(objectId)){this.goal.y+=stature*.12;zoom+=stature*.58}
+    const epicFov=coop&&!advancing&&!!epicLift(objectId)
+    const targetFov=epicFov?(wideAngles[objectId]||58)+(this.camera.aspect<1&&objectId===41?6:0):trainingFov+12*this.reveal
+    if(Math.abs(this.camera.fov-targetFov)>.02){
+      this.camera.fov+= (targetFov-this.camera.fov)*(this.initialized?ease(4.7,dt):1)
+      this.camera.updateProjectionMatrix()
+    }
+    const a=this.initialized?ease(showcase!==undefined?6.7:exercise?.kind==='lift'?5.0:exercise?8.7:10,dt):1
     this.yaw+=deltaAngle(yaw,this.yaw)*a
     this.pitch+=(pitch-this.pitch)*a
     this.zoom+=(zoom-this.zoom)*a
-    this.focus.lerp(this.goal,this.initialized?ease(18,dt):1)
-    boom(position,this.focus,this.yaw,this.pitch,this.zoom,anchors,exercise)
+    this.focus.lerp(this.goal,this.initialized?ease(exercise?.kind==='lift'?7:18,dt):1)
+    boom(position,this.focus,this.yaw,this.pitch,this.zoom,anchors,exercise,coop?1:zone)
     this.camera.position.lerp(position,this.initialized?ease(22,dt):1)
     this.camera.lookAt(this.focus)
-    if(shake&&record>.78)this.camera.rotateZ(.015*Math.sin(record*49)*(record-.78)/.22)
+    if(shake&&record>.78&&exercise?.kind!=='lift')this.camera.rotateZ(.015*Math.sin(record*49)*(record-.78)/.22)
     this.initialized=true
   }
 }

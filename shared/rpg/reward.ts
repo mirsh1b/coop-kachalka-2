@@ -81,7 +81,9 @@ export const syncWindow=(a:PlayerState,b:PlayerState,w:RpgWorld)=>
 export const DOSES=[605,730,995,1070,1140,1260,1310,1320,1400,1490,1840,2120]
 export function grow(p:PlayerState,w:RpgWorld,zone:number,muscles:Muscle[],factor:number,now:number) {
   const z=ZONES[zone-1]
-  const dose=z.required*.5/DOSES[zone-1]*clamp(factor,.4,4.2)
+  // Explicit recovery now consumes some wall-clock time. An honest completed
+  // repeat contributes more to muscle work, without lowering the strength gates.
+  const dose=z.required*.5/DOSES[zone-1]*(zone===1?1.26:1.55)*clamp(factor,.4,4.2)
   const secondary=.5/Math.max(1,muscles.length-1)
   muscles.forEach((key,i)=>{
     const share=muscles.length===1?1:i===0?.5:secondary

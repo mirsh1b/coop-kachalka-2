@@ -1,4 +1,4 @@
-import express from 'express'
+import express, { type RequestHandler } from 'express'
 import { createServer } from 'node:http'
 import { resolve, relative, isAbsolute, sep } from 'node:path'
 import { Server } from 'socket.io'
@@ -13,6 +13,7 @@ interface Options {
   dev?: boolean
   dist?: string
   idleMs?: number
+  portableLobby?: RequestHandler
 }
 
 function contains(root:string,path:string) {
@@ -20,7 +21,7 @@ function contains(root:string,path:string) {
   return !part || (part!=='..' && !part.startsWith('..'+sep) && !isAbsolute(part))
 }
 
-export async function makeServer({saveDir, dev=false, dist='dist', idleMs}: Options) {
+export async function makeServer({saveDir, dev=false, dist='dist', idleMs, portableLobby}: Options) {
   const root=resolve(dist), directory=resolve(saveDir)
   if (contains(root,directory) || contains(resolve('public'),directory)) {
     throw new Error('SAVE_DIR не должен находиться в публичной папке')
@@ -34,6 +35,8 @@ export async function makeServer({saveDir, dev=false, dist='dist', idleMs}: Opti
     next()
   })
   app.get('/healthz',(_req,res)=>{res.set('cache-control','no-store').json({ok:true})})
+  if (portableLobby) app.get('/_gym/portable-lobby', portableLobby)
+  else app.get('/_gym/portable-lobby', (_req,res)=>{res.set('cache-control','no-store').status(204).end()})
   const http=createServer(app)
   const io=new Server<ClientEvents,ServerEvents>(http,{
     serveClient:false,

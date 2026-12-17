@@ -35,6 +35,49 @@ function sphere(detail:number) {
   return shape
 }
 
+/** A 44-triangle rounded block (a box has 12). Six broad faces, twelve
+ * bevel strips and eight corner facets. Reuses one geometry for all props. */
+function softBlock(){
+  const p:number[]=[],n:number[]=[],ix:number[]=[]
+  const a=.39, position:V=[0,0,0],normal:V=[0,0,0]
+  const corner=(sx:number,sy:number,sz:number,axis:number)=>{
+    const bits=(sx>0?4:0)|(sy>0?2:0)|(sz>0?1:0)
+    return bits*3+axis
+  }
+  for(const x of [-1,1])for(const y of [-1,1])for(const z of [-1,1]){
+    for(let i=0;i<3;i++){
+      const sign=[x,y,z]
+      for(let j=0;j<3;j++){position[j]=sign[j]*(j===i?.5:a);normal[j]=sign[j]*(j===i?.989:.104)}
+      p.push(...position);n.push(...normal)
+    }
+  }
+  // Wind each small face outward, so depth/shadow rendering stays single-sided.
+  function tri(a:number,b:number,c:number){
+    const ux=p[b*3]-p[a*3],uy=p[b*3+1]-p[a*3+1],uz=p[b*3+2]-p[a*3+2]
+    const vx=p[c*3]-p[a*3],vy=p[c*3+1]-p[a*3+1],vz=p[c*3+2]-p[a*3+2]
+    const outward=(uy*vz-uz*vy)*p[a*3]+(uz*vx-ux*vz)*p[a*3+1]+(ux*vy-uy*vx)*p[a*3+2]
+    if(outward>0)ix.push(a,b,c);else ix.push(a,c,b)
+  }
+  function quad(a:number,b:number,c:number,d:number){tri(a,b,c);tri(a,c,d)}
+  for(let i=0;i<3;i++){
+    const j=(i+1)%3,k=(i+2)%3
+    for(const s of [-1,1]){
+      const v=[0,0,0];v[i]=s
+      const verts:number[]=[]
+      for(const [u,w] of [[-1,-1],[1,-1],[1,1],[-1,1]]){v[j]=u;v[k]=w;verts.push(corner(v[0],v[1],v[2],i))}
+      quad(verts[0],verts[1],verts[2],verts[3])
+    }
+    for(const s of [-1,1])for(const t of [-1,1]){
+      const v=[0,0,0];v[i]=s;v[j]=t;v[k]=-1
+      const a=corner(v[0],v[1],v[2],i),b=corner(v[0],v[1],v[2],j)
+      v[k]=1
+      quad(a,b,corner(v[0],v[1],v[2],j),corner(v[0],v[1],v[2],i))
+    }
+  }
+  for(let c=0;c<8;c++)tri(c*3,c*3+1,c*3+2)
+  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setAttribute('normal',new T.Float32BufferAttribute(n,3));g.setIndex(ix)
+  return g
+}
 const cube = geom('box',()=>new T.BoxGeometry())
 const up = new T.Vector3(0,1,0)
 const q = new T.Quaternion(), v = new T.Vector3(), s = new T.Vector3()
@@ -67,6 +110,10 @@ export class Form {
   box(x:number,y:number,z:number,w:number,h:number,d:number,tint:Tint,yaw=0,pitch=0,roll=0) {
     q.setFromEuler(e.set(pitch,yaw,roll,'YXZ'))
     return this.draw(cube,x,y,z,w,h,d,tint)
+  }
+  cushion(x:number,y:number,z:number,w:number,h:number,d:number,tint:Tint,yaw=0,pitch=0,roll=0) {
+    q.setFromEuler(e.set(pitch,yaw,roll,'YXZ'))
+    return this.draw(geom('soft-block',softBlock),x,y,z,w,h,d,tint)
   }
   /** A flat-sided trapezoid, with the two upper corners inset independently. */
   slope(x:number,y:number,z:number,w:number,h:number,d:number,tint:Tint,left:number,right:number) {

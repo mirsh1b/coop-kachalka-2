@@ -3,7 +3,7 @@ import { ease } from './movement'
 
 export type Cue={
   anim:string; exercise:number; phase:number; lift:number; coop:number; stride:number
-  load:number; sync:number; link:number; relay?:boolean
+  load:number; sync:number; link:number; relay?:boolean; risk?:number; liftHeight?:number; gripBase?:number; gripSpan?:number; gripReach?:number; effort?:number; contact?:number; stationKg?:number; ratedKg?:number; loadStep?:number; owner?:string; rest?:number
 }
 export const neutral=():Cue=>({anim:'idle',exercise:0,phase:0,lift:0,coop:-1,stride:0,load:1,sync:0,link:0})
 const zero = new Vector3()
@@ -26,6 +26,7 @@ export class Pose {
   roll=0
   head=0
   heel=0
+  toe=[0,0]
   hands=[new Vector3(-.29,.79,0),new Vector3(.29,.79,0)]
   feet=[new Vector3(-.105,.105,0),new Vector3(.105,.105,0)]
   shoulders=[new Vector3(),new Vector3()]
@@ -39,6 +40,7 @@ export class Pose {
     this.head+=(goal.head-this.head)*k
     this.heel+=(goal.heel-this.heel)*k
     for(let i=0;i<2;i++){
+      this.toe[i]+=(goal.toe[i]-this.toe[i])*k
       this.hands[i].lerp(goal.hands[i],k)
       this.feet[i].lerp(goal.feet[i],k)
     }
@@ -48,14 +50,19 @@ export class Pose {
     const walking=anim==='walk', running=anim==='run'||anim==='sprint'||ex===10
     const moving=walking||running, sprint=anim==='sprint'
     const wave=Math.sin(stride), breath=Math.sin(time*2.7), bounce=Math.abs(wave)
-    const effort=Math.sin(Math.PI*phase)**2
+    // A short gathering breath, quicker concentric drive, short lockout and
+    // measured eccentric return. Smooth endpoints mean the grip never snaps.
+    const progress=Math.min(1,Math.max(0,phase)), apex=.408
+    const part=progress<apex?progress/apex:1-(progress-apex)/(1-apex)
+    const effort=part*part*(3-2*part)
     const airborne=anim==='jump', landing=anim==='land', tired=anim==='tired'
     const dance=anim==='dance', flex=anim==='flex', victory=anim==='victory', joy=anim==='joy'
     this.pitch=running?(sprint?.26:.15):tired?.27:landing?.4:.018*breath
     this.hip.set(dance?.11*Math.sin(time*7):0,
       .845+(moving?bounce*.065:breath*.009)+(airborne?.04:landing?-.18:dance?.05*Math.cos(time*14):joy?.14*Math.abs(Math.sin(time*7)):0),0)
     this.twist=moving?-.17*wave:dance?.44*Math.sin(time*7):.04*breath
-    this.roll=dance?.18*Math.cos(time*7):0
+    if(moving){this.hip.x=.021*wave;this.hip.y-=.024;this.pitch+=.028*Math.cos(stride*2)}
+    this.roll=dance?.18*Math.cos(time*7):moving?-.047*wave:.009*Math.sin(time*1.1)
     this.head=tired?.3+.1*breath:-this.pitch*.62
     this.heel=0
     const press=ex===4||ex===17
@@ -63,12 +70,17 @@ export class Pose {
     for(let i=0;i<2;i++){
       const sign=i?1:-1,step=sign*wave
       const foot=this.feet[i],hand=this.hands[i]
+      this.toe[i]=0
       foot.set(stance*sign,.105,0)
-      hand.set(sign*(reach+.055),.78+breath*.008,.055)
+      hand.set(sign*(reach+.031),.785+breath*.008+(sign*.007),.061+.009*Math.sin(time*1.15+sign))
       if(moving){
-        foot.y+=Math.max(0,Math.cos(stride)*sign)*(running?.225:.106)
-        foot.z=step*(running?.33:.215)
-        hand.set(sign*(reach+.07),1.01-(running?.14:.18)*step, .19-step*(running?.41:.28))
+        const swing=Math.max(0,Math.cos(stride)*sign)
+        foot.y+=swing*swing*(running?.201:.11)
+        foot.z=step*(running?.34:.22)
+        this.toe[i]=swing*(step>.10?-.21:.38)-(1-swing)*step*.09
+        // The glenohumeral swing leads the hand; it follows a C-shaped arc.
+        hand.set(sign*(reach+.043+.018*swing),.94-(running?.12:.082)*step,
+          (running?.145:.08)-step*(running?.34:.235))
       } else if(airborne){
         foot.set(sign*stance,.2+.095*sign,sign*.275)
         hand.set(sign*(reach+.32),1.36-sign*.32,.23)
@@ -87,9 +99,11 @@ export class Pose {
       } else if(tired) hand.set(sign*reach,.815,.26)
       // Exercise dimensions are shared with the authored station geometry.
       if(ex>=1&&ex<=3){
-        const angle=.15+2.42*(ex===3&&i?bent:effort)
-        this.pitch=.052-.084*effort
-        hand.set(sign*(reach+.048),1.046-.31*Math.cos(angle),.10+.31*Math.sin(angle))
+        const angle=.15+2.38*(ex===3&&i?bent:effort)
+        this.pitch=.046-.066*effort
+        this.hip.y=.838-.012*effort;this.twist=ex===3?.055*(effort-.5):.014*breath
+        this.head=-.055-.07*effort
+        hand.set(sign*(reach+.037-.011*effort),1.05-.308*Math.cos(angle),.112+.3*Math.sin(angle))
       } else if(press){
         this.hip.set(0,.596,.184)
         this.pitch=-Math.PI*.5
@@ -188,6 +202,42 @@ export class Pose {
         this.pitch=.46*bent
         this.head=-.295
         hand.set(sign*.205,.551+1.285*effort,.484-.188*effort)
+        if(cue.liftHeight!==undefined){
+          const h=cue.liftHeight,u=cue.effort||0,w=Math.sin(time*18)*u*.004*Math.sin(Math.PI*h)
+          // Hip drive leads the arms, then the elbows pass smoothly under the load.
+          const hip=Math.min(1,h*1.72),stand=hip*hip*(3-2*hip)
+          const reachLine=cue.gripReach??.47
+          const forward=Math.max(0,reachLine-.47)
+          this.hip.set(0,.565+.28*stand,-.065+.075*stand+forward*.43*(1-stand))
+          this.pitch=.52-.60*stand+.046*h+forward*.30*(1-stand);this.roll=w*.32;this.twist=0;this.head=-.28+.18*stand
+          foot.x=sign*(stance+.058);foot.z=sign*.025
+          const base=cue.gripBase??.576
+          hand.set(sign*(cue.gripSpan??.205),base+(1.80-base)*h+w,reachLine-(reachLine-.287)*h+.046*Math.sin(Math.PI*h))
+        }else if(cue.risk!==undefined){
+          // Server-confirmed incomplete attempt. Arms brace against the load;
+          // never invent a full lift, a score, or a successful rep locally.
+          const grit=Math.min(.99,Math.max(0,cue.risk))
+          const shiver=Math.sin(time*22)*grit*.009
+          this.hip.set(0,.558+.078*grit,-.045)
+          this.pitch=.53-.092*grit;this.roll=shiver*.43;this.twist=0;this.head=-.27-.044*grit
+          foot.x=sign*(stance+.073)
+          hand.set(sign*.205,.551+.113*grit+shiver,.484-.023*grit)
+        }
+      }
+    }
+    if((cue.rest??0)>0 && !ex && !cue.lift && coop<0){
+      const f=cue.rest!,sway=.009*Math.sin(time*1.7)
+      this.hip.y+=(.565+sway*.34-this.hip.y)*f
+      this.hip.z+=(-.025-this.hip.z)*f
+      this.pitch+=(.19+sway-this.pitch)*f;this.head+=(-.06+sway-this.head)*f
+      this.twist*=1-f;this.roll*=1-f
+      for(let i=0;i<2;i++){
+        const side=i?1:-1,foot=this.feet[i],hand=this.hands[i]
+        foot.x+=(side*(stance+.055)-foot.x)*f
+        foot.y+=(.105-foot.y)*f;foot.z+=(.32-foot.z)*f
+        hand.x+=(side*(stance+.051)-hand.x)*f
+        hand.y+=(.596+sway-hand.y)*f;hand.z+=(.308-hand.z)*f
+        this.toe[i]*=1-f
       }
     }
   }

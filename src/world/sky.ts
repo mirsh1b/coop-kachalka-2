@@ -16,7 +16,7 @@ interface Climate {
 }
 const climates:Climate[] = [
   {horizon:0xffc7a6,zenith:0x757bcb,top:0xfff0e2,ground:0xa78095,key:0xffdeb7,power:2.1,rim:0x80e8ff,point:0xffc86e,shaft:1.9,angle:[-8,15,4]},
-  {horizon:0x885860,zenith:0x452a48,top:0xffebdf,ground:0xa18b9f,key:0xffe6bc,power:2.1,rim:0x9edbff,point:0xffaf50,shaft:1.93,angle:[-7,16,6]},
+  {horizon:0x885860,zenith:0x452a48,top:0xe9f0ef,ground:0xad9585,key:0xffdcaf,power:2.39,rim:0xb0deeb,point:0xffc991,shaft:1.67,angle:[-12,14,2]},
   {horizon:0xc2ecfa,zenith:0x469fe5,top:0xe6faff,ground:0x648172,key:0xfff0c4,power:2.52,rim:0x88c8ff,point:0xffc275,shaft:2.0,angle:[-10,15,-7]},
   {horizon:0xffd49f,zenith:0x80caff,top:0xeaffff,ground:0x7d8d9f,key:0xffe4b7,power:2.33,rim:0x94d8ff,point:0x65eaff,shaft:1.77,angle:[13,11,-4]},
   {horizon:0xdf9386,zenith:0x434291,top:0xffe6ff,ground:0x99828e,key:0xffcb82,power:2.34,rim:0xac99ff,point:0xffbd51,shaft:1.72,angle:[-9,11,3]},
@@ -40,9 +40,17 @@ export function sky(s:Stage,zone:number) {
   const dome=new T.SphereGeometry(77,32,28)
   const verts=dome.getAttribute('position'), cols:number[]=[]
   const bottom=new T.Color(p.horizon),top=new T.Color(p.zenith),tmp=new T.Color()
+  const twilight=[0,4,6,8].includes(zone)
+  const sunX=p.angle[0],sunZ=p.angle[2],len=Math.hypot(sunX,sunZ)||1
+  const dx=sunX/len,dz=sunZ/len,trace=new T.Vector3(),warm=new T.Color(twilight?0xffce98:0xffe6bc)
   for(let i=0;i<verts.count;i++){
     const t=Math.max(0,Math.min(1,verts.getY(i)/42+.013))
     tmp.copy(bottom).lerp(top,Math.pow(t,.76))
+    if(zone<11){
+      trace.fromBufferAttribute(verts,i).normalize()
+      const directional=Math.max(0,trace.x*dx+trace.z*dz)
+      tmp.lerp(warm,Math.min(.5,directional**5*(twilight?.47:.21)*(1-t*.76)))
+    }
     cols.push(tmp.r,tmp.g,tmp.b)
   }
   dome.setAttribute('color',new T.Float32BufferAttribute(cols,3))
@@ -51,17 +59,22 @@ export function sky(s:Stage,zone:number) {
   s.decor.add(mesh)
   if(zone>=11)return
   const sun=new Form()
-  const twilight=[0,4,6,8].includes(zone)
   const h=twilight?8.2:18.9
-  sun.ball(-17,h,-48,twilight?8:6.25,twilight?8:6.25,6.25,twilight?0xffe9ad:0xfff6d5,2)
+  sun.ball(dx*45,h,dz*45,twilight?6.1:4.7,twilight?6.1:4.7,4.7,twilight?0xffe9ad:0xfff6d5,2)
   const disc=sun.mesh(false,false);disc.material.fog=false;s.decor.add(disc)
   const clouds=new Form()
-  for(let i=0;i<17;i++){
-    const a=TAU*i/17
-    clouds.at(Math.sin(a)*39,5.75+(i*7%11),Math.cos(a)*39,b=>{
-      const c=twilight?0xffc8ae:0xffffff
-      for(let j=0;j<4;j++)b.ball((j-1.5)*2.46,j===2?1.38:j===1?.93:0,(j%2)*.557,6.4,j===2?3.311:2.452,3.456,c,1)
-    },a,.687+(i%5)*.117)
+  for(let i=0;i<12;i++){
+    const a=TAU*(i+.22*Math.sin(i*9.1))/12
+    const l=31+(i*17%13)
+    clouds.at(Math.sin(a)*l,5.75+(i*7%13),Math.cos(a)*l,b=>{
+      const c=twilight?0xffd5b9:0xf2f9f7, grey=twilight?0xc2a8b0:0xc2d7db
+      const count=3+i%3
+      for(let j=0;j<count;j++){
+        const amp=Math.sin(PI*(j+.5)/count),x=(j-(count-1)*.5)*2.22
+        b.ball(x,.52+amp*(1.12+(i%3)*.22),(.5-j%2)*.55,3.8+amp*1.7,1.12+amp*2.36,2.79+amp*1.2,c,1)
+      }
+      b.ball(0,.36,0,3.6+count*1.8,.99,3.36,grey,1)
+    },a,.64+(i%5)*.136)
   }
   const bank=clouds.mesh(false,false)
   s.decor.add(bank)

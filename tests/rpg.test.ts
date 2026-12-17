@@ -118,7 +118,8 @@ describe('training and rewards',()=>{
     step(1000)
     a.energy=0
     expect(act(a,{type:'train',exerciseId:2}).ok).toBe(false)
-    step(2100)
+    step(2100);expect(a.energy).toBe(0)
+    a.pos={x:-3.1,y:0,z:0};run(a,{type:'rest'});step(1000)
     run(a,{type:'train',exerciseId:2})
     const after=a.achievements.slice()
     step(1000);run(a,{type:'train',exerciseId:2})
@@ -502,8 +503,14 @@ describe('live pair challenges, timing tolerance and support',()=>{
     expect(act(a,{type:'assist'}).ok).toBe(false)
     step(19000)
     b.energy=0
+    expect(act(a,{type:'share'}).ok).toBe(false)
+    a.pos={x:-3.1,y:0,z:0};b.pos={x:-3.1,y:0,z:.6}
+    run(b,{type:'rest'})
     run(a,{type:'share'})
-    expect(b.energy).toBe(25);expect(a.energy).toBeLessThan(a.maxEnergy)
+    expect(b.energy).toBe(0);expect(a.energy).toBeLessThan(a.maxEnergy)
+    expect(b.restAssistUntil).toBeGreaterThan(room.now)
+    step(500);expect(b.energy).toBeGreaterThan(0)
+    run(b,{type:'rest'});expect(b.restAssistUntil).toBe(0)
     expect(act(a,{type:'teleport'}).ok).toBe(false)
     expect(act(a,{type:'boost'}).ok).toBe(false)
     expect(act(a,{type:'union'}).ok).toBe(false)

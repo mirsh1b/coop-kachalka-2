@@ -3,15 +3,24 @@ import type { ActionResult,GameAction,GameEvent } from './types'
 import { MUSCLES,zoneById } from './catalog'
 import { EVENTS } from './content'
 import { train } from './training'
+import { tapLift, missedLift } from './strain'
+import {chooseWeight,leaveWeightStation} from './loadout'
 import { advanceCoop,cooperate,coopRep } from './coop'
 import { purchase } from './shop'
 import { support } from './support'
 import { income } from './reward'
-import { modifiers,recoveryPerSecond,updatePower } from './formulas'
+import { modifiers,restRecoveryPerSecond,REST_ASSIST_MULTIPLIER,updatePower } from './formulas'
 import { clamp,isGameAction,roll } from './state'
+import {leftRest,nearRest} from '../world/rest'
+import {startCardio,stepCardio,advanceCardio} from './cardio'
 
 function fail(message:string):ActionResult { return {ok:false,message,events:[]} }
 function ok(...events:GameEvent[]):ActionResult {return {ok:true,events}}
+function stand(p:PlayerState){
+  if(p.resting)p.resting=null
+  if(p.restAssistUntil)p.restAssistUntil=0
+  if(p.restAssistFrom)p.restAssistFrom=0
+}
 
 /** Mutations only at these two server entry points; no client-supplied rewards or elapsed time. */
 export function applyAction(room:RoomState,playerId:string,action:GameAction,now:number):ActionResult {
@@ -19,9 +28,26 @@ export function applyAction(room:RoomState,playerId:string,action:GameAction,now
   if(!room.started || !p?.online) return fail('Дождитесь начала совместной игры')
   if(!isGameAction(action) || !Number.isSafeInteger(now) || now<0) return fail('Недопустимое действие')
   const w=room.world
+  if(action.type!=='rest'&&p.resting&&['train','lift','strain','teleport','travel','stop'].includes(action.type))stand(p)
   switch(action.type){
-    case 'train':case 'lift':{
-      const result=train(room,p,action,now)
+    case 'cardioStart':{
+      const result=startCardio(room,p,now)
+      if(result.ok){
+        stand(p);p.liftAttempt=null;p.pendingSync=null
+        leaveWeightStation(p);p.lastExercise=0;p.lastObject=0;p.combo=0
+      }
+      return result
+    }
+    case 'cardioStep':return stepCardio(room,p,now)
+    case 'cardioStop':p.cardio=null;return ok()
+    case 'setWeight':{
+      const reason=chooseWeight(room,p,action.exerciseId,action.weight,modifiers(p,w,now))
+      if(!reason&&p.cardio)p.cardio=null
+      return reason?fail(reason):ok()
+    }
+    case 'train':case 'lift':case 'strain':{
+      const result=action.type==='strain'?tapLift(room,p,action.objectId,now):train(room,p,action,now)
+      if(result.ok&&p.cardio)p.cardio=null
       if(result.ok && room.coop?.kind==='marathon'){
         // A paired station sends one training event per confirmed participant.
         for(const e of result.events.filter(evt=>evt.type==='train'||evt.type==='lift')){
@@ -32,26 +58,49 @@ export function applyAction(room:RoomState,playerId:string,action:GameAction,now
       return result
     }
     case 'invite':case 'accept':case 'cancel':case 'rep':case 'marathon':case 'push':case 'contest':
-      return cooperate(room,p,action,now)
+      {
+        const result=cooperate(room,p,action,now)
+        if(result.ok&&room.coop&&room.coop.phase!=='invite')for(const v of room.players)if(v.cardio)v.cardio=null
+        if(result.ok && room.coop && room.coop.kind!=='marathon')for(const v of room.players){
+          if(v.liftAttempt)v.liftAttempt=null
+          leaveWeightStation(v)
+          if(v.resting&&room.coop.phase!=='invite')stand(v)
+        }
+        return result
+      }
     case 'buy':case 'equip':case 'sell':case 'unequip':case 'pet':case 'specialize':
     case 'talent':case 'resetTalents':case 'donate':case 'upgradeGym':return purchase(room,p,action,now)
     case 'assist':case 'boost':case 'share':case 'teleport':case 'ability':case 'union':
-    case 'prestige':case 'cancelPrestige':return support(room,p,action,now)
+    case 'prestige':case 'cancelPrestige':{
+      const result=support(room,p,action,now)
+      if(result.ok&&action.type==='teleport'){leaveWeightStation(p);if(p.cardio)p.cardio=null}
+      return result
+    }
     case 'travel': {
       if(room.coop) return fail('Завершите командное действие')
       if(action.zone>w.unlocked) return fail('Завершите испытание предыдущего зала')
       if(action.zone===p.zone) return fail('Вы уже здесь')
-      p.pendingSync=null; p.zone=action.zone; p.lastExercise=0; p.lastObject=0; p.combo=0
+      if(p.cardio)p.cardio=null
+      if(p.liftAttempt)p.liftAttempt=null
+      leaveWeightStation(p);p.pendingSync=null; p.zone=action.zone; p.lastExercise=0; p.lastObject=0; p.combo=0
       return ok({type:'travel',playerId,zone:p.zone,message:zoneById(p.zone).name})
     }
     case 'stop':
-      p.pendingSync=null; p.lastExercise=0; p.lastObject=0; p.combo=0
+      if(p.cardio)p.cardio=null
+      if(p.liftAttempt)p.liftAttempt=null
+      leaveWeightStation(p);p.pendingSync=null; p.lastExercise=0; p.lastObject=0; p.combo=0
       return ok()
     case 'rest':
-      if(room.coop) return fail('Завершите испытание')
-      if(p.energy>=p.maxEnergy) return fail('Энергия на максимуме')
-      p.pendingSync=null; p.energy=p.maxEnergy; p.fatigue={}; p.lastExercise=0; p.lastObject=0; p.combo=0
-      return ok({type:'reward',playerId,message:'Силы восстановлены'})
+      if(p.resting){stand(p);return ok()}
+      if(room.coop&&room.coop.phase!=='invite')return fail('Завершите испытание')
+      if(!nearRest(p.pos)||p.pos.y>.25)return fail('Подойдите к зоне отдыха')
+      if(p.energy>=p.maxEnergy&&!Object.values(p.fatigue).some(v=>v>.03))return fail('Силы восстановлены')
+      if(p.liftAttempt)p.liftAttempt=null
+      leaveWeightStation(p)
+      if(p.cardio)p.cardio=null
+      stand(p);p.resting={startedAt:now,x:p.pos.x,z:p.pos.z}
+      p.pendingSync=null;p.lastExercise=0;p.lastObject=0;p.combo=0
+      return ok()
     default:return fail('Действие сейчас недоступно')
   }
 }
@@ -77,17 +126,31 @@ export function tick(room:RoomState,now:number):GameEvent[] {
   for(const p of room.players){
     if(!p.online)continue
     const dt=ms/1000
-    if(p.energy<p.maxEnergy){
-      p.energy=Math.min(p.maxEnergy,p.energy+dt*recoveryPerSecond(p,modifiers(p,w,now),w.eventId))
+    if(p.resting&&(p.resting.interrupted||leftRest(p.pos,p.resting)||room.coop&&room.coop.phase!=='invite'))stand(p)
+    const seatedFrom=p.resting?Math.max(now-ms,p.resting.startedAt):now
+    const seated=clamp(now-seatedFrom,0,ms)/1000
+    if(p.resting&&seated>0&&p.energy<p.maxEnergy){
+      const base=restRecoveryPerSecond(p,w,now,false)
+      const aided=clamp(Math.min(now,p.restAssistUntil??0)-Math.max(seatedFrom,p.restAssistFrom??0),0,seated*1000)/1000
+      p.energy=Math.min(p.maxEnergy,p.energy+base*(seated+aided*(REST_ASSIST_MULTIPLIER-1)))
     }
+    if(p.cardio){const outcome=advanceCardio(room,p,now);if(outcome)events.push(outcome)}
     // Also refresh on the second boundary: after reconnect an offline ability can already have expired.
     if(previousEvent!==w.eventId||(p.abilityUntil>now-ms&&p.abilityUntil<=now)
         || Math.floor((now-ms)/1000)!==Math.floor(now/1000))updatePower(p,w,now)
     for(const key of MUSCLES){
       const f=p.fatigue[key]
-      if(f) p.fatigue[key]=Math.max(0,f-dt*.012)
+      if(f) p.fatigue[key]=Math.max(0,f-dt*.012-seated*.23)
     }
-    if(p.pendingSync&&now-p.pendingSync.at>1400)p.pendingSync=null
+    if(p.resting&&p.energy>=p.maxEnergy&&!Object.values(p.fatigue).some(v=>v>.03)){
+      stand(p)
+      events.push({type:'rest',playerId:p.id,message:'Силы восстановлены'})
+    }
+    if(p.liftAttempt){const missed=missedLift(p,now);if(missed)events.push(missed)}
+    if(p.pendingSync&&now-p.pendingSync.at>1400){
+      const id=p.pendingSync.exerciseId;p.pendingSync=null
+      if(p.lastExercise!==id)leaveWeightStation(p)
+    }
     if(now-p.lastRep>4200)p.combo=0
     if(w.gymLevel>1&&now-p.lastActivity<60000&&Math.floor(w.playTime/30000)!==Math.floor((w.playTime-ms)/30000)){
       const salary=Math.round(w.gymLevel*zoneById(w.unlocked).income*(1+modifiers(p,w,now)('gym')))

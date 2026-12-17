@@ -1,3 +1,6 @@
+import {constrainArenaXZ} from '../shared/world/bounds'
+import {leftRest} from '../shared/world/rest'
+import {leftCardio,nearCardio} from '../shared/world/cardio'
 import type { Appearance, Motion, PlayerState, RoomState, GameAction } from '../shared/types'
 import { movement, pushSpeed } from '../shared/rpg'
 import { layout, stage } from '../shared/world/layout'
@@ -23,6 +26,9 @@ export function validLook(data: unknown): data is Appearance {
 }
 
 export function validateDistance(room:RoomState, player:PlayerState, action:GameAction): string | undefined {
+  if(action.type==='cardioStart'||action.type==='cardioStep'){
+    return nearCardio(player) ? undefined : 'Подойди к дорожке кардио'
+  }
   const anchors = layout(player.zone)
   const coop = room.coop
   const other = room.players.find(p=>p.id!==player.id)
@@ -33,8 +39,8 @@ export function validateDistance(room:RoomState, player:PlayerState, action:Game
   if (isAccept && (!other?.online || other.zone !== player.zone || coop.zone !== player.zone))
     return 'Сначала встретьтесь в одном зале'
   // Support actions share the RPG's near() threshold, including zone and online checks.
-  const training = action.type === 'train'
-  const object = action.type==='lift' || action.type==='invite' ? action.objectId : isAccept ? coop.objectId : 0
+  const training = action.type === 'train' || action.type === 'setWeight'
+  const object = action.type==='lift' || action.type==='strain' || action.type==='invite' ? action.objectId : isAccept ? coop.objectId : 0
   if (!training && !object) return
   const point = training ?
     anchors.find(a=>a.kind==='exercise' && a.id===String(action.exerciseId)) :
@@ -73,14 +79,17 @@ export function movePlayer(room:RoomState, player:PlayerState, input:Motion & {z
   const speed=pushing?pushSpeed(room):7.25*stats.speed*(together?stats.sprint:1)
   const maxStep=Math.min(elapsedMs,420)*speed/1000
   const factor=Math.min(1,maxStep/(Math.hypot(dx,dz)||1))
+  const next=constrainArenaXZ({x:player.pos.x+dx*factor,z:player.pos.z+dz*factor},player.zone)
   player.pos={
-    x:clamp(player.pos.x+dx*factor,-11,11),
+    x:next.x,
     y:clamp(y,0,1.16*stats.jump**2),
-    z:clamp(player.pos.z+dz*factor,-11,11)
+    z:next.z
   }
   if (coop && coop.phase==='active' && (coop.kind==='push'||coop.kind==='carry')) {
     player.pos={x:stage.x+(room.players[0].id===player.id?-1.2:1.2), y:0, z:clamp(player.pos.z,stage.z,stage.endZ)}
   }
+  if(player.resting&&leftRest(player.pos,player.resting))player.resting.interrupted=true
+  if(player.cardio&&leftCardio(player,player.cardio))player.cardio.interrupted=true
   player.yaw=input.yaw%(2*Math.PI)
   player.anim=input.anim
   return true

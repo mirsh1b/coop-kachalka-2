@@ -4,6 +4,8 @@ export const esc = (x: unknown) => String(x ?? '').replace(/[&<>"']/g, ch => ({
 }[ch]!));
 export const clamp = (x:number,max=1) => Number.isFinite(x) ? Math.min(max,Math.max(0,x)) : 0;
 const fmt = new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2});
+const kilograms=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:1});
+export const kg=(v:number)=>Number.isFinite(v)?kilograms.format(v):'0';
 const units = ['','K','M','B','T','Qa','Qi','Sx','Sp'];
 export const n = (v:number) => {
   if(!Number.isFinite(v)) return '0';
@@ -29,7 +31,10 @@ const paths:Record<string,string> = {
 export const icon=(name:string)=>'<svg class="gi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+(paths[name]||paths.star)+'"/></svg>';
 export const kbd=(v:string)=>'<kbd>'+esc(v)+'</kbd>';
 export const btn=(act:string,label:string,ic='',cls='',disabled=false,key='')=>'<button type="button" class="gb '+cls+'" title="'+esc(label)+'" data-do="'+esc(act)+'" '+(disabled?'disabled ':'')+'>'+(ic?icon(ic):'')+'<span>'+esc(label)+'</span>'+(key?kbd(key):'')+'</button>';
-export const meter=(v:number,cls='')=>'<span class="meter '+cls+'"><i style="width:'+clamp(v)*100+'%"></i></span>';
+export const meter=(v:number,cls='')=>{
+  const fraction=clamp(v);
+  return `<span class="meter ${cls}"><i style="width:${fraction*100}%;--fill:${fraction}"></i></span>`;
+};
 export const logo = `<h1 class="logo" aria-label="Качалка богов">
 <svg viewBox="0 0 406 155" aria-hidden="true"><defs>
 <linearGradient id="silver" x2="0" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#d4e4ff"/></linearGradient>
