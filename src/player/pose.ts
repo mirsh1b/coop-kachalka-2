@@ -1,10 +1,11 @@
 import { Vector3 } from 'three'
 import { ease } from './movement'
 import { posePullup, type PullupRailTarget } from './pull-up'
+import type { BenchTarget, BenchExit } from './bench-press'
 
 export type Cue={
   anim:string; exercise:number; phase:number; lift:number; coop:number; stride:number
-  load:number; sync:number; link:number; pullupRail?:PullupRailTarget; relay?:boolean; risk?:number; liftHeight?:number; gripBase?:number; gripSpan?:number; gripReach?:number; effort?:number; contact?:number; stationKg?:number; ratedKg?:number; loadStep?:number; owner?:string; rest?:number
+  load:number; sync:number; link:number; pullupRail?:PullupRailTarget; relay?:boolean; risk?:number; liftHeight?:number; gripBase?:number; gripSpan?:number; gripReach?:number; effort?:number; contact?:number; stationKg?:number; ratedKg?:number; loadStep?:number; owner?:string; rest?:number; benchTarget?:BenchTarget; benchActive?:boolean; benchExit?:BenchExit
 }
 export const neutral=():Cue=>({anim:'idle',exercise:0,phase:0,lift:0,coop:-1,stride:0,load:1,sync:0,link:0})
 const zero = new Vector3()

@@ -5,6 +5,7 @@ import { Pose, joint, neutral, type Cue } from './pose'
 import { posePullup, pullupMountApproach, pullupRail, pullupRailInActor } from './pull-up'
 import { PullupDismount } from './pullup-dismount'
 import { StepSupport } from './step-support'
+import { PressEntry, PressFit } from './bench-press'
 import { lowerTouchdownFeet, plantTouchdown, VisualTouchdown } from './visual-touchdown'
 import { fitDeadliftBar } from './deadlift-bar'
 import { fitSharedBarPose } from './shared-bar-fit'
@@ -247,6 +248,12 @@ export class Avatar {
   private readonly stepSupport=new StepSupport()
   private readonly touchdown=new VisualTouchdown()
   private hairstyle?:YuliaHair
+  private readonly pressEntry=new PressEntry()
+  private readonly pressFit=new PressFit()
+  get benchPressReady(){return this.pressEntry.ready}
+  get benchPlacement(){return this.pressEntry.placement}
+  get benchRackHeight(){return this.pressEntry.rackHeight}
+  get holdingBenchBar(){return this.pressEntry.carrying}
 
   draw(dt:number,time:number,cue:Cue,look:Appearance,build:Build=novice,gear:Outfit={},level=0,profile:Physique={progress:Math.max(1,level)}){
     const g=this.shapes,p=this.pose
@@ -325,6 +332,14 @@ export class Avatar {
       intent.roll+=.016*Math.sin(cue.stride)
       intent.twist-=.033*Math.sin(cue.stride)
     }
+    if(exId===4&&cue.coop<0&&!cue.lift){
+      const wide=torso*1.10,length=.530+bodyRise,deep=depth*1.13
+      const hipsY=.118+legs*.048,hipsZ=.121+mass*.054+(female?.012:0)
+      const surface=g.torsoSurface(wide,deep,waist+.004,.102+mass*.040,chest,back,core)
+      const fit=this.pressFit.locate(surface,{width:wide,length,depth:deep,hipsY,hipsZ,torsoRise:bodyRise})
+      this.pressEntry.apply(intent,p,dt,time,cue.benchTarget,this.root.position,this.root.rotation.y,reach,stance,
+        legRise,bodyRise,hipsY,fit,cue.phase,cue.benchActive??!cue.benchTarget,cue.benchExit)
+    }else this.pressEntry.reset()
     const barPull=exId===8&&cue.coop<0&&!cue.lift
     if(barPull){
       this.dismount.cancel()
@@ -353,6 +368,12 @@ export class Avatar {
     }
     p.blend(this.goal,this.initial?1:dt)
     if(this.touchdown.planted)plantTouchdown(p,this.root.position.y,stance,2*(.387+legRise*.50))
+    if(exId===4&&this.pressEntry.ready&&(!cue.benchExit||this.holdingBenchBar)){
+      for(let i=0;i<2;i++){
+        p.hands[i].copy(intent.hands[i])
+        p.feet[i].copy(intent.feet[i])
+      }
+    }
     if(exId===18)fitSharedBarPose(p,reach-.021-.05*bicep,.506+bodyRise*.855,2*(.315+extra*.177))
     if(this.dismount.planted){
       for(let i=0;i<2;i++)p.feet[i].copy(intent.feet[i])
@@ -460,9 +481,9 @@ export class Avatar {
     }
     const ex=cue.exercise
     const a=p.hands[0], b=p.hands[1]
-    if(ex===4||ex===5||ex===6||ex===17||ex===18||ex===13||(cue.lift>0&&cue.liftHeight===undefined)){
+    if(ex===4&&(!cue.benchTarget||this.holdingBenchBar)||ex===5||ex===6||ex===17||ex===18||ex===13||(cue.lift>0&&cue.liftHeight===undefined)){
       const lat=ex===13, assisted=ex===17||ex===18
-      const half=cue.lift?.32:assisted?(cue.link?teamBarHalf*.5:.57):lat?.55:Math.max(.798,Math.abs(a.x)+.223)
+      const half=cue.lift?.32:assisted?(cue.link?teamBarHalf*.5:.57):lat?.55:ex===4&&cue.benchTarget?1.013:Math.max(.798,Math.abs(a.x)+.223)
       const y=(a.y+b.y)*.5,z=(a.z+b.z)*.5
       const steelCenter=assisted&&cue.link?-cue.link*(teamBarHalf-2*teamLaneHalf)*.5:0
       g.push(steelCenter,y,z,0,0,Math.PI*.5)

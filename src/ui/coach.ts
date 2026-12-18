@@ -1,6 +1,6 @@
 import type {Anchor, PlayerState, RoomState} from '../../shared/types';
 import { LIFTABLES, QUESTS, challengeHint, questProgress, requirement, teamPower, zoneById } from '../../shared/rpg';
-import { btn, clamp, esc, icon, kbd, meter, n } from './kit';
+import { btn, clamp, esc, icon, kbd, meter, n, strengthGoalPercent } from './kit';
 import { layout } from '../../shared/world/layout';
 
 // The invite is accepted only when both players are close to its station.
@@ -32,7 +32,7 @@ export function objective(room:RoomState,p:PlayerState,near:Anchor|null){
   const ratio=clamp(teamPower(room)/requirement(room));
   return `<button type="button" class="cap" data-do="nav:quests" title="Открыть задания">${icon('quest')}<span>Задача команды</span>${kbd('J')}</button>
     <b class="goal-title">${esc(title)}</b>
-    <div class="line goal-meter">${meter(ratio,'violet')}<strong>${Math.round(ratio*100)}%</strong></div>
+    <div class="line goal-meter">${meter(ratio,'violet')}<strong>${strengthGoalPercent(ratio)}</strong></div>
     <small class="goal-hint">${esc(hint)}</small>${detail}`;
 }
 

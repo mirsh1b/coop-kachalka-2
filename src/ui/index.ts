@@ -500,7 +500,7 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
   }
   root.addEventListener('submit',e=>{e.preventDefault();submit()},{signal});
   root.addEventListener('keydown',e=>{
-    if(e.code!=='Space'&&e.code!=='Enter')return;
+    if(e.code!=='Space'&&e.code!=='Enter'&&e.code!=='NumpadEnter')return;
     if(e.altKey||e.ctrlKey||e.metaKey)return;
     const target=e.target instanceof HTMLElement?e.target.closest<HTMLButtonElement>('[data-do="repeat"],[data-do="cardio:step"],[data-do="spot"]'):null;
     if(!target||target.disabled||blocked())return;

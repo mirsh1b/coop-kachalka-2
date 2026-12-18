@@ -2,7 +2,7 @@ import type {PlayerState,RoomState} from '../types'
 import type {Bonus,InventoryItem,Muscle,PetConfig,QuestConfig,RpgPlayer,RpgWorld,Stats} from './types'
 import {EXERCISES,LIFTABLES,MUSCLES,ZONES,zoneById} from './catalog'
 import {BONUSES,PETS,TALENTS,gearById,petLevel} from './content'
-import {clamp,fmt} from './state'
+import {clamp,fmt,powerGateReason} from './state'
 import {trainingEffort,objectEffort} from './endurance'
 import {cardioSavings} from './cardio'
 import {soloTapRule,workDose} from './hardcore-tuning'
@@ -48,8 +48,9 @@ export const challengeHint=(room:RoomState)=>{
   if(w.won)return 'Земля поднята • свободная игра'
   const z=ZONES[w.unlocked-1]
   if(z.id===1&&w.teamReps<3)return 'Начните у бутылок: E → лёгкая разминка'
-  if(z.id===1&&!w.coopLifts&&w.teamReps>=110&&teamPower(room)<z.required*.75)return 'Q у гантели: попробуйте парный подъём'
-  if(teamPower(room)<z.required)return 'Мощь команды '+fmt(teamPower(room))+' / '+fmt(z.required)
+  const power=teamPower(room)
+  if(z.id===1&&!w.coopLifts&&w.teamReps>=110&&power<z.required*.75)return 'Q у гантели: попробуйте парный подъём'
+  if(power<z.required)return powerGateReason(power,z.required)
   const trailing=room.players.find(v=>v.power<z.required*.15)
   if(trailing)return trailing.name+' нужно ещё '+fmt(z.required*.15-trailing.power)+' мощи'
   if(z.id===5&&!w.championship)return 'Выиграйте «Чемпионат» на вкладке соревнований'
@@ -212,8 +213,14 @@ export function breakdown(p:RpgPlayer,w:RpgWorld) {
   })
   return (Object.keys(BONUSES) as Bonus[]).map(k=>{
     const percent=['discount','endurance','fatigue','luck','critical'].includes(k)
-    const [base,a,b,c,total]=steps.map((bonus,i)=>metric(k,p,bonus,i===4?w.eventId:0)*(percent?100:1))
-    if(k==='power' && w.pairProgress)return {key:k,name:BONUSES[k],base,equipment:a-base,talents:b-a,team:c-b+w.pairProgress.power-total,temp:total-c,total:w.pairProgress.power}
+    const pairedPower=k==='power'?w.pairProgress:undefined
+    const [base,a,b,c,total]=steps.map((bonus,i)=>{
+      // Explain the same boundary as the shared projection: a running or
+      // endurance bonus belongs to its own row, not a phantom gear/pair offset.
+      const relevant:Bonuses=pairedPower?key=>key==='speed'||key==='stamina'?0:bonus(key):bonus
+      return metric(k,p,relevant,i===4?w.eventId:0)*(percent?100:1)
+    })
+    if(pairedPower)return {key:k,name:BONUSES[k],base,equipment:a-base,talents:b-a,team:c-b+pairedPower.power-total,temp:total-c,total:pairedPower.power}
     return {key:k,name:BONUSES[k]+(percent?' (%)':''),base,equipment:a-base,talents:b-a,team:c-b,temp:total-c,total}
   })
 }
@@ -274,7 +281,7 @@ export function unlockedExercises(zone:number,w:RpgWorld) {
 export function preview(p:PlayerState,exerciseId:number,load:1|2|3,w:RpgWorld,allowCardio=true){
   const ex=EXERCISES[exerciseId-1], z=zoneById(p.zone||w.unlocked), b=modifiers(p,w)
   const cooldown=Math.round(950/(1+personalTempo(p,b)))
-  if(!ex)return {available:false,reason:'Этот тренажёр находится в другом зале',intensity:0,recoveryDelayMs:0,energy:0,weight:0,reward:0,cooldown,loadAmount:0,pressRule:null,workDose:1}
+  if(!ex)return {available:false,reason:'Этот тренажёр находится в другом зале',intensity:0,recoveryDelayMs:0,energy:0,weight:0,reward:0,cooldown,loadAmount:0,pressRule:null,workDose:1,savedWeightIssue:undefined}
   const terms=stationLoad(p,ex,load,w,b)
   const effort=trainingEffort(p,ex,terms.weight,terms.weakest,terms.amount,z,b,terms.maxKg,w.eventId===6)
   if(allowCardio&&ex.mechanic!=='sync')effort.energy=Math.round(effort.energy*(1-cardioSavings(p))*100)/100

@@ -14,6 +14,7 @@ type RiskClock={el:HTMLElement;fill:HTMLElement|null;seconds:HTMLElement|null;en
 const repeatButton=(disabled=false,manual=false,label=manual?'Нажать':'Повтор')=>
   btn('repeat',label,'gym','gold'+(manual?' press-primary':''),disabled,'ЛКМ / Пробел');
 const weightFrozen=(p:PlayerState,id:number)=>!!(p.weightStation===id&&p.weightLocked||p.pendingSync?.exerciseId===id);
+const correctionSide=(stored:number,available:number)=>available<stored?-1:1;
 
 // Rest ticks change numbers, not controls. Keep the focused/clicked button alive
 // even when network snapshots outpace frames on a slower machine.
@@ -194,7 +195,7 @@ export class Activity {
       const base=plan.selected??preview(p,id,1,room.world).weight;
       // Announce the existing selection to the partner. The server already uses this
       // exact mass for a rep, so the first click does not have to wait for an echo.
-      if(p.weightStation!==id&&plan.options.some(x=>x.kg===base&&x.available))this.sendWeight(id,base,false);
+      if(!plan.savedWeightIssue&&p.weightStation!==id&&plan.options.some(x=>x.kg===base&&x.available))this.sendWeight(id,base,false);
     }
     this.refresh();
   }
@@ -208,10 +209,11 @@ export class Activity {
     const id=Number(this.anchor.id);
     if(weightFrozen(me,id))return;
     const plan=weightOptions(me,id,room.world), current=preview(me,id,1,room.world).weight;
-    const choices=plan.options.filter(x=>x.available);
-    const next=dir==='min'?plan.minKg:dir==='max'?plan.maxSelectableKg:
+    const choices=plan.options.filter(x=>x.available),issue=plan.savedWeightIssue;
+    const correction=issue&&correctionSide(issue.storedKg,issue.availableKg)===dir?issue.availableKg:null;
+    const next=correction??(dir==='min'?plan.minKg:dir==='max'?plan.maxSelectableKg:
       dir===1?choices.find(x=>x.kg>current)?.kg:current>plan.maxSelectableKg&&plan.maxSelectableKg>0?
-      plan.maxSelectableKg:choices.reverse().find(x=>x.kg<current)?.kg;
+      plan.maxSelectableKg:choices.reverse().find(x=>x.kg<current)?.kg);
     if(next===undefined||next<=0||next===current)return;
     this.sendWeight(id,next);this.refresh();
   }
@@ -448,17 +450,21 @@ export class Activity {
     const muscles=(ex??item)?.muscles.map(k=>BONUSES[k]).join(' · ');
     const picking=!!ex&&!!this.weightPending?.changesValue&&this.weightPending.exercise===ex.id;
     const weights=ex?weightOptions(p,ex.id,room.world):null;
-    const current=info?.weight??0;
+    const current=info?.weight??0, issue=weights?.savedWeightIssue;
+    const side=issue?correctionSide(issue.storedKg,issue.availableKg):0;
     const candidates=weights?.options.filter(x=>x.available)??[];
-    const hasLess=candidates.some(x=>x.kg<current)||!!weights&&weights.maxSelectableKg>0&&current>weights.maxSelectableKg;
-    const hasMore=candidates.some(x=>x.kg>current);
+    const hasLess=side===-1||candidates.some(x=>x.kg<current)||!!weights&&weights.maxSelectableKg>0&&current>weights.maxSelectableKg;
+    const hasMore=side===1||candidates.some(x=>x.kg>current);
     const limiting=weights?.limitingMuscle;
     const limitation=limiting?esc(BONUSES[limiting]):'';
     const develop=limiting?({arms:'силу рук',legs:'силу ног',chest:'силу груди',back:'силу спины',
       stamina:'выносливость',speed:'скорость'} as const)[limiting]:'';
     // Compact the captions, not the actual bracket values or selected mass.
     const shortKg=(mass:number)=>mass>=1_000_000?n(mass):kg(mass);
-    const whyText=(massText:(mass:number)=>string)=>!hasMore&&weights?.nextLockedKg&&develop?
+    const whyText=(massText:(mass:number)=>string)=>issue?
+      (issue.reason==='above'?'Сохранённый вес выше допуска по силе.':'Сохранённый вес не совпадает с текущим шагом.')+
+      (' «'+(side<0?'−':'+')+'» выберет '+massText(issue.availableKg)+' кг.'):
+      !hasMore&&weights?.nextLockedKg&&develop?
       'Следующий вес: '+massText(weights.nextLockedKg)+' кг. Нужно развить '+develop+'.':
       limitation?'Ограничивает: '+limitation:'Выберите доступный вес';
     const rangeText=(massText:(mass:number)=>string)=>weights?(weights.maxSelectableKg<=0?'Вес сейчас недоступен':
@@ -466,15 +472,20 @@ export class Activity {
       massText(weights.minKg)+'–'+massText(weights.maxSelectableKg)+' кг доступно · Шаг '+massText(weights.step)+' кг'):'';
     const why=whyText(shortKg),fullWhy=whyText(kg),range=rangeText(shortKg),fullRange=rangeText(kg);
     const currentText=kg(current);
-    const stepper=(up:boolean,disabled:boolean)=>`<button type="button" class="gb slate weight-step" data-do="weight:${up?'up':'down'}"
-      aria-label="${up?'Увеличить вес':'Уменьшить вес'}" title="${up?'Увеличить вес (+)':'Уменьшить вес (−)'}" ${disabled?'disabled':''}>${up?'+':'−'}</button>`;
+    const stepper=(up:boolean,disabled:boolean)=>{
+      const correction=issue?.availableKg!=null&&side===(up?1:-1)?'Выбрать доступный вес: '+kg(issue.availableKg)+' кг':'';
+      const label=correction||(up?'Увеличить вес':'Уменьшить вес');
+      const title=correction||(up?'Увеличить вес (+)':'Уменьшить вес (−)');
+      return `<button type="button" class="gb ${correction?'gold':'slate'} weight-step" data-do="weight:${up?'up':'down'}"
+        aria-label="${esc(label)}" title="${esc(title)}" ${disabled?'disabled':''}>${up?'+':'−'}</button>`;
+    };
     const loads=weights&&info?`<div class="weight-select ${frozen?'fixed':''}" role="group" aria-label="Рабочий вес" title="Когда кнопка веса в фокусе: Home: минимум, End: максимум">
       <div class="row weight-controls">${stepper(false,frozen||picking||!hasLess)}
-        <b class="weight-value ${currentText.length>12?'long':''}" data-kg="${current}" aria-label="Рабочий вес: ${currentText} кг">${currentText} <small>кг</small></b>
+        <b class="weight-value ${currentText.length>12?'long':''}" data-kg="${current}" aria-label="${issue?'Сохранённый вес':'Рабочий вес'}: ${currentText} кг">${currentText} <small>кг</small></b>
         ${stepper(true,frozen||picking||!hasMore)}</div>
       <div class="weight-details"><small${range===fullRange?'':' title="'+esc(fullRange)+'"'}>${range}</small>
-        <small${frozen||picking||why===fullWhy?'':' title="'+esc(fullWhy)+'"'}>${frozen?'<span class="weight-lock">Вес зафиксирован · E завершить</span>':picking?'<span class="weight-pending">Подтверждаем вес…</span>':
-          why}</small></div>
+        <small${issue?' data-saved-weight-issue="'+issue.reason+'"':''}${frozen||picking||why===fullWhy?'':' title="'+esc(fullWhy)+'"'}>${frozen?'<span class="weight-lock">Вес зафиксирован · E завершить</span>':picking?'<span class="weight-pending">Подтверждаем вес…</span>':
+          issue?'<span class="weight-lock">'+esc(why)+'</span>':why}</small></div>
     </div>`:'';
     const cost=terms?`−${n(terms.energy)} энергии · `:'';
     const reward=terms&&'firstBonus' in terms?terms.reward+terms.firstBonus:terms?.reward||0;
@@ -483,10 +494,10 @@ export class Activity {
     const activeSet=(ex&&serverSet?.kind==='train'&&serverSet.id===ex.id||
       item&&serverSet?.kind==='lift'&&serverSet.id===item.id)?serverSet:undefined;
     const rule=activeSet??pressRuleOf(terms);
-    const advice=ex&&weights&&!room.coop&&!activeSet&&!pending&&!frozen?
+    const advice=ex&&weights&&!issue&&!room.coop&&!activeSet&&!pending&&!frozen?
       weightCoach(this.fitting(p,ex.id,room,weights),current,picking,restDestination(p,near),spent):'';
 
-    const memory=ex&&weights&&!activeSet&&!pending&&!frozen?this.weightHistory.get(ex.id,current):undefined;
+    const memory=ex&&weights&&!issue&&!activeSet&&!pending&&!frozen?this.weightHistory.get(ex.id,current):undefined;
     const canRecall=!!((!c||c.kind==='marathon')&&ex&&weights&&memory&&memory.lastKg!==current&&memory.lastKg>=weights.minKg&&
       memory.lastKg<=weights.maxSelectableKg&&weightOptions(p,ex.id,room.world,memory.lastKg).options
         .some(v=>v.kg===memory.lastKg&&v.available));

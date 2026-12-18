@@ -73,3 +73,13 @@ export function fmt(n:number):string {
   if(rounded(v)>=1000 && i<suffix.length-1){v/=1000;i++}
   return (n<0?'−':'')+String(rounded(v)).replace('.',',')+suffix[i]
 }
+
+/** Compact numbers may coincide just below a real gate. State the actual shortfall then. */
+export function powerGateReason(current:number,required:number):string {
+  const have=fmt(current),limit=fmt(required)
+  if(current<required&&have===limit){
+    const missing=fmt(required-current)
+    return 'Мощь команды • '+(missing==='0'?'чуть не хватает':'не хватает '+missing)+' до '+limit
+  }
+  return 'Мощь команды '+have+' / '+limit
+}

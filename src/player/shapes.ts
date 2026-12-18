@@ -115,6 +115,17 @@ export class Shapes {
   scale(x:number,y=x,z=x){
     offset.makeScale(x,y,z);this.stack[this.depth+1].multiplyMatrices(this.stack[this.depth],offset);this.depth++
   }
+  /** Set and return the same torso surface that the draw path will use.
+   * The original morphology cache keeps the contact fit off the hot path. */
+  torsoSurface(w:number,d:number,waist:number,beltDepth:number,chest:number,back:number,core:number){
+    const waistRatio=Math.max(.56,Math.min(1.13,waist/(w*.71))),depthRatio=Math.max(.56,Math.min(1.10,beltDepth/(d*.82)))
+    if(Math.abs(waistRatio-this.lastWaist)>.005||Math.abs(depthRatio-this.lastDepth)>.005||
+      Math.abs(chest-this.lastChest)>.005||Math.abs(back-this.lastBack)>.005||Math.abs(core-this.lastCore)>.006){
+      this.adjustTorso!(waistRatio,depthRatio,chest,back,core)
+      this.lastWaist=waistRatio;this.lastDepth=depthRatio;this.lastChest=chest;this.lastBack=back;this.lastCore=core
+    }
+    return this.rig!.jersey.geometry.getAttribute('position') as import('three').BufferAttribute
+  }
   body(c:string,x:number,y:number,z:number,w:number,h:number,d:number,waist:number,beltDepth:number,
     chest=0,back=0,core=0,exertion=0,sportTop?:string){
     const uniform=this.pigments
@@ -122,12 +133,7 @@ export class Shapes {
     uniform.uGymEffort.value=exertion
     uniform.uGymCovered.value=Number(!!sportTop)
     if(sportTop)uniform.uGymTop.value.set(sportTop)
-    const waistRatio=Math.max(.56,Math.min(1.13,waist/(w*.71))),depthRatio=Math.max(.56,Math.min(1.10,beltDepth/(d*.82)))
-    if(Math.abs(waistRatio-this.lastWaist)>.005||Math.abs(depthRatio-this.lastDepth)>.005||
-      Math.abs(chest-this.lastChest)>.005||Math.abs(back-this.lastBack)>.005||Math.abs(core-this.lastCore)>.006){
-      this.adjustTorso!(waistRatio,depthRatio,chest,back,core)
-      this.lastWaist=waistRatio;this.lastDepth=depthRatio;this.lastChest=chest;this.lastBack=back;this.lastCore=core
-    }
+    this.torsoSurface(w,d,waist,beltDepth,chest,back,core)
     at.set(x,y,z);scale.set(w,h,d);this.draw(this.rig!.jersey,c)
   }
   skull(c:string,x:number,y:number,z:number,w:number,h:number,d:number){

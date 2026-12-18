@@ -7,6 +7,7 @@ import {cargoBay,cargoFootprint,type CargoCircle} from './cargo-bay'
 import {createCargoGuide} from './cargo-guide'
 import {nearest} from '../player/movement'
 import {attachStationLoads} from './station-loads'
+import {createPressRackExtension} from './press-rack-extension'
 import {shelfDeck,shelfOffset,type LiftContact} from './lift-scale'
 import {station,deliveryCrate,teamBarHalf} from './stations'
 import {restSign} from './rest-sign'
@@ -53,7 +54,7 @@ function setup(scene:T.Scene,zone:number,anchors:Anchor[],level:number,available
   if(guide)root.add(guide.object)
   const guideOrigin=new T.Vector3()
   const guideByAnchor=new Map<Anchor,LiftContact>()
-  const restingBars:{id:number,mesh:T.Mesh}[]=[]
+  const restingBars:{id:number,mesh:T.Mesh,extension?:ReturnType<typeof createPressRackExtension>}[]=[]
   const service=serviceStyle(zone)
   const gate=anchors.find(a=>a.kind==='coop')
   const updateStage=createChallenge(root,zone,gate,s.floor)
@@ -81,7 +82,9 @@ function setup(scene:T.Scene,zone:number,anchors:Anchor[],level:number,available
       if(+a.id===12||+a.id===13) mesh.position.set(a.x,0,a.z)
       else mesh.position.set(a.x,+a.id===5?1.46:+a.id===6?.26:.94,a.z-.306)
       mesh.name='Снаряд на стойке '+a.id
-      restingBars.push({id:+a.id,mesh})
+      const extension=+a.id===4?createPressRackExtension():undefined
+      if(extension){extension.root.position.set(a.x,0,a.z);root.add(extension.root)}
+      restingBars.push({id:+a.id,mesh,extension})
       shaft=mesh
       root.add(mesh)
     }
@@ -167,11 +170,18 @@ function setup(scene:T.Scene,zone:number,anchors:Anchor[],level:number,available
       const action=room.coop?.zone===zone?room.coop:null
       const engaged=action&&action.phase!=='invite'
       updateStage(dt,time,room,effects)
+      const benchBars=scene.userData.playerBenchBars as {mainPress:boolean,mainRackY:number,mainOccupant?:string}|undefined
       for(const bar of restingBars) {
+        if(bar.id===4&&benchBars){
+          bar.mesh.visible=!benchBars.mainPress
+          bar.mesh.position.y=benchBars.mainRackY
+          bar.extension?.update(benchBars.mainRackY)
+          continue
+        }
         bar.mesh.visible=!(training?.kind==='exercise'&&+training.id===bar.id)
           && !room.players.some(p=>p.zone===zone && p.lastExercise===bar.id && room.now-p.lastRep<1350)
       }
-      loads.update(dt,room,zone,training,localId)
+      loads.update(dt,room,zone,training,localId,benchBars?.mainOccupant)
       const displayed=scene.userData.playerLiftDisplays as Set<number>|undefined
       for(const row of shelf){
         const id=+row.anchor.id

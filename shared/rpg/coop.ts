@@ -3,7 +3,7 @@ import type {CoopActionState as Session, CoopKind, GameAction,GameEvent,ActionRe
 import {ZONES,LIFTABLES} from './catalog'
 import {CONTESTS,LEAGUES,leagueIndex} from './content'
 import {accepted,award,checkQuests,friend,grow,near,notAllowed,other,syncWindow} from './reward'
-import {clamp,fmt,safeAmount} from './state'
+import {clamp,fmt,powerGateReason,safeAmount} from './state'
 import {addTap,expiredTap,playableTapRule,tapFeedback} from './minigames'
 import {coopTapRule} from './hardcore-tuning'
 import {liftPower,modifiers,teamPower,teamPrize} from './formulas'
@@ -14,7 +14,7 @@ export function cooperativeRequirement(room:RoomState,objectId:number):string {
   if(!item||item.zone>w.unlocked)return 'Этот зал ещё закрыт'
   const oldPair=w.pairProgress?.combinedLiftScores?.[item.muscles.join(',')]
   const combined=item.teamOnly?teamPower(room):oldPair!==undefined?oldPair*(w.eventId===9?1.22:1):room.players.reduce((n,p)=>n+liftPower(p,item.id,w),0)
-  if(combined<item.required)return 'Мощь команды '+fmt(combined)+' / '+fmt(item.required)
+  if(combined<item.required)return powerGateReason(combined,item.required)
   if(item.teamOnly&&room.players.some(p=>p.power<item.required*.15))
     return 'Каждому нужно хотя бы '+fmt(item.required*.15)+' мощи'
   if(item.id===29&&!w.championship)return 'Выиграйте «Чемпионат» в соревнованиях'

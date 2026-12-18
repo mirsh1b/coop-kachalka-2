@@ -69,38 +69,59 @@ function lastIndex(base:number,step:number,limit:number){
   return i
 }
 
+export interface SavedWeightIssue {
+  storedKg:number
+  availableKg:number
+  reason:'above'|'step'
+}
+function staleWeight(kg:number|undefined,index:number,base:number,step:number,maxKg:number,maxIndex:number):SavedWeightIssue|undefined{
+  if(kg===undefined||!Number.isFinite(kg)||kg<=0)return
+  if(kg>maxKg)return {storedKg:kg,availableKg:kgAt(base,step,maxIndex),reason:'above'}
+  if(index>=0)return
+  // A weight chosen on a different physical stack may no longer fit this one.
+  // Recommend the nearest legal step (down on a tie); don't alter the diary.
+  const lo=clamp(Math.floor((kg-base)/step),0,maxIndex),hi=Math.min(maxIndex,lo+1)
+  const under=kgAt(base,step,lo),over=kgAt(base,step,hi)
+  return {storedKg:kg,availableKg:Math.abs(kg-under)<=Math.abs(over-kg)+1e-8?under:over,reason:'step'}
+}
+
 export function weightOptions(p:PlayerState,id:number,w:RpgWorld,b?:Mods,anchorKg?:number){
   const ex=EXERCISES[id-1],blocked=stationReason(p,id,w)
   if(blocked)return {selected:undefined,minKg:0,maxKg:0,maxSelectableKg:0,nextLockedKg:undefined,limitingMuscle:undefined,
-    options:[] as {kg:number;available:boolean;reason:string}[],step:0}
+    options:[] as {kg:number;available:boolean;reason:string}[],step:0,savedWeightIssue:undefined}
   const {base,maxKg,limitingMuscle}=capacity(p,ex,w,b)
   const step=stepKg(base), maxIndex=lastIndex(base,step,maxKg)
   const held=p.stationWeights?.[id],selectedIndex=indexOfKg(held,base,step)
-  const requestedIndex=anchorKg===undefined||!Number.isFinite(anchorKg)?selectedIndex:
+  const savedWeightIssue=staleWeight(held,selectedIndex,base,step,maxKg,maxIndex)
+  const fallback=savedWeightIssue?indexOfKg(savedWeightIssue.availableKg,base,step):-1
+  const requestedIndex=anchorKg===undefined||!Number.isFinite(anchorKg)?(fallback>=0?fallback:selectedIndex):
     clamp(Math.round((anchorKg-base)/step),0,maxIndex+1)
   const focus=Math.max(0,requestedIndex)
   const start=Math.max(0,focus-3)
   // Preview a few nearby plates, not an array whose size grows with the player.
   const indexes=new Set<number>()
   for(let offset=0;offset<8;offset++){const i=start+offset;if(Number.isSafeInteger(i))indexes.add(i)}
-  // If a former selection is now too heavy, keep the best valid fallback adjacent
-  // in the result. The UI can step down to it after the active approach ends.
-  if(selectedIndex>maxIndex+1&&start>maxIndex)indexes.add(maxIndex)
+  // Keep the safe replacement even when a caller is currently paging other choices.
+  if(fallback>=0)indexes.add(fallback)
   const options=[...indexes].sort((a,b)=>a-b).map(i=>{
     const kg=kgAt(base,step,i),available=i<=maxIndex
     return {kg,available,reason:available?'':explanation(limitingMuscle,maxKg)}
   })
   return {selected:selectedIndex>=0?held:undefined,minKg:base,maxKg,maxSelectableKg:kgAt(base,step,maxIndex),
-    nextLockedKg:kgAt(base,step,maxIndex+1),limitingMuscle,options,step}
+    nextLockedKg:kgAt(base,step,maxIndex+1),limitingMuscle,options,step,savedWeightIssue}
 }
 
 export function stationLoad(p:PlayerState,ex:ExerciseConfig,load:1|2|3,w:RpgWorld,b:Mods){
   const zone=effectiveZone(p,w), profile=capacity(p,ex,w,b),step=stepKg(profile.base)
   const held=p.stationWeights?.[ex.id]
-  const custom=indexOfKg(held,profile.base,step)>=0
-  const weight=custom?held!:legacyKg(ex,zone,load)
-  const reason=stationReason(p,ex.id,w)||(weight>profile.maxKg?explanation(profile.limitingMuscle,profile.maxKg):'')
-  return {weight,reason,custom,weakest:profile.weakest,maxKg:profile.maxKg,limitingMuscle:profile.limitingMuscle,
+  const index=indexOfKg(held,profile.base,step),custom=index>=0
+  const blocked=stationReason(p,ex.id,w)
+  const savedWeightIssue=blocked?undefined:staleWeight(held,index,profile.base,step,profile.maxKg,lastIndex(profile.base,step,profile.maxKg))
+  const weight=savedWeightIssue?.storedKg??(custom?held!:legacyKg(ex,zone,load))
+  const reason=blocked||(savedWeightIssue?.reason==='step'
+    ?'Сохранённые '+fmt(weight)+' кг не совпадают с шагом тренажёра • выберите доступный вес'
+    :weight>profile.maxKg?explanation(profile.limitingMuscle,profile.maxKg):'')
+  return {weight,reason,custom,weakest:profile.weakest,maxKg:profile.maxKg,limitingMuscle:profile.limitingMuscle,savedWeightIssue,
     amount:clamp((weight/Math.max(.1,profile.base)-1)*2,0,3)}
 }
 

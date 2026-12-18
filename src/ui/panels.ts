@@ -9,7 +9,7 @@ import {
 import {near} from '../../shared/rpg/reward';
 import {leftRest} from '../../shared/world/rest';
 import {progression,type ProgressTab} from './progression';
-import {btn,esc,n,meter,kbd,icon} from './kit';
+import {btn,esc,n,meter,kbd,icon,strengthGoalPercent} from './kit';
 
 export const NAV = [
   ['profile','Прокачка','chart','Tab'],['inventory','Инвентарь','bag','I'],['shop','Магазин','shop','B'],
@@ -150,7 +150,7 @@ function mapView(p:PlayerState,r:RoomState){
       const ratio=done||!z.id?1:Math.min(1,team/z.required);
       const title=z.id?(z.id<10?'0':'')+z.id+' / '+(locked?'Закрытый зал':z.name):z.name;
       return card(title,`<small>${locked?'Пройдите испытание зала '+(z.id-1):esc(z.goal)}</small>
-      ${z.id?figure(done?'Пройдено':'Мощь к цели',n(ratio*100)+'%')+meter(ratio,locked?'violet':'')+figure('Порог команды',z.required):figure('Уровень',w.gymLevel)}
+      ${z.id?figure(done?'Пройдено':'Мощь к цели',strengthGoalPercent(ratio,true))+meter(ratio,locked?'violet':'')+figure('Порог команды',z.required):figure('Уровень',w.gymLevel)}
       ${action('travel:'+z.id,here?'Вы здесь':locked?'Закрыто':'Перейти','map',locked||here||!!r.coop)}`,here?'equipped':'');
     }).join(''));
 }

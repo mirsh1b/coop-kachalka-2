@@ -12,6 +12,7 @@ import { stationScale, weightOptions } from '../../shared/rpg/loadout'
 import { CARDIO_GAP_MS, EXERCISES } from '../../shared/rpg'
 import { RepFilm,repLength } from './rep-film'
 import { LiftFilm } from './lift-film'
+import {benchApproach,benchExitLength,pressBench,type BenchTarget,type BenchExit} from './bench-press'
 import {levelFraction,targetStature,BARE_START,BARE_END} from './physique'
 import { Props } from './props'
 import { Nameplate } from './nameplate'
@@ -49,6 +50,10 @@ class Figure {
   private repFilm=new RepFilm()
   private pullupRail:PullupRailTarget={x:0,y:0,z:0,yaw:0}
   private previousPullup?:Anchor
+  private readonly benchTarget:BenchTarget={x:0,y:0,z:0,yaw:0,primary:true}
+  private benchEnd?:BenchExit
+  private benchKg=0
+  private benchWasOn=false
   get cameraExercise(){return this.exercise??(this.avatar.pullupDismounting?this.previousPullup:undefined)}
   private linkedStamp=0
   private linkedAge=0
@@ -92,7 +97,7 @@ class Figure {
     const base=pose.hip.y+(.83+this.avatar.torsoRise)*Math.cos(pose.pitch)
     this.label?.update(camera,p,this.pos,Math.max(base+.53,pose.hands[0].y+.26,pose.hands[1].y+.26))
   }
-  update(dt:number,time:number,room:RoomState,p:PlayerState,slot:number,anchors:Anchor[],self:Movement|null,cooperative:boolean,effects:boolean,training?:Anchor|null,editing?:Appearance|null){
+  update(dt:number,time:number,room:RoomState,p:PlayerState,slot:number,anchors:Anchor[],self:Movement|null,cooperative:boolean,effects:boolean,training?:Anchor|null,editing?:Appearance|null,benchLane?:0|1){
     const c=this.cue
     c.anim=self?.anim??p.anim
     c.exercise=c.lift=0
@@ -100,6 +105,7 @@ class Figure {
     c.coop=-1
     c.relay=false
     c.pullupRail=undefined
+    c.benchTarget=c.benchActive=c.benchExit=undefined
     this.contest=false
     c.link=0
     c.load=p.lastLoad||1
@@ -225,8 +231,14 @@ class Figure {
         }
         const bodyGrowth=Math.max(this.avatar.stature,partner?targetStature(levelFraction(partner.level,partner.xp,partner.xpNext))-BARE_START:0)
         const broad=Math.min(1,Math.max(0,(bodyGrowth-.22)/(BARE_END-BARE_START-.22)))
-        this.props.place(this.goal,a,c,slot,shared,broad*broad*(3-2*broad))
+        this.props.place(this.goal,a,c,slot,shared,broad*broad*(3-2*broad),benchLane)
         facing=a.yaw
+        if(c.exercise===4){
+          const bench=this.benchTarget
+          bench.x=this.goal.x;bench.y=this.goal.y;bench.z=this.goal.z;bench.yaw=facing
+          bench.primary=Math.abs(bench.x-a.x)<.12
+          c.benchTarget=bench
+        }
         if(c.exercise===8){
           const rail=this.pullupRail
           rail.x=this.goal.x;rail.y=this.goal.y;rail.z=this.goal.z;rail.yaw=facing
@@ -248,6 +260,31 @@ class Figure {
       facing+=deltaAngle(spot.yaw,facing)*blend
       c.rest=blend
     }
+    if(c.exercise===4&&c.benchTarget){
+      this.benchWasOn=true;this.benchEnd=undefined
+    }else if(this.benchWasOn){
+      const onBench=!c.exercise&&!c.lift&&!editing&&!cooperative&&!seated&&this.zone===p.zone
+      if(onBench&&this.avatar.benchPressReady){
+        if(!this.benchEnd){
+          const [l,r]=this.avatar.pose.hands
+          this.benchEnd={time:0,y:(l.y+r.y)/2,z:(l.z+r.z)/2,held:this.avatar.holdingBenchBar}
+        }
+        // A genuine walk is free after the short return to the cradle; the
+        // server and the motor have already been released by the usual E.
+        const end=this.benchEnd
+        if(end.time<benchExitLength(end)&&(!isMoving(c.anim)||(end.held&&end.time<.225))){
+          const bench=this.benchTarget
+          c.benchTarget=bench;c.benchExit=end;c.exercise=4
+          this.goal.set(bench.x,bench.y,bench.z);facing=bench.yaw
+          end.time+=Math.min(.075,Math.max(0,dt))
+        }else {this.benchWasOn=false;this.benchEnd=undefined}
+      }else {this.benchWasOn=false;this.benchEnd=undefined}
+    }
+    if(c.benchTarget){
+      const place=1-this.avatar.benchPlacement
+      this.goal.x+=(c.benchTarget.x<0?1:-1)*benchApproach.x*place
+      this.goal.z+=benchApproach.z*place
+    }
     const ex=c.exercise
     if(ex&&(this.basisStation!==ex||this.basisTick!==room.tick)){
       const opt=weightOptions(p,ex,room.world)
@@ -259,10 +296,13 @@ class Figure {
     const chosen=ex?(p.stationWeights?.[ex]??(p.weightStation===ex&&p.weightLocked&&p.lastExercise===ex?p.lastWeight:undefined)??base):0
     // An accepted rep can arrive while the avatar is still approaching the
     // rail. Reserve its film then start the full motion as the hands connect.
-    const filmDt=ex===8&&c.pullupRail&&!this.avatar.pullupReady?0:dt
-    this.repFilm.update(filmDt,ex,chosen,base,this.rep,p.lastExercise,p.lastWeight??0,this.age<.57,.95)
+    const filmDt=(ex===8&&c.pullupRail&&!this.avatar.pullupReady)||
+      (ex===4&&c.benchTarget&&!this.avatar.benchPressReady)?0:dt
+    this.repFilm.update(filmDt,c.benchExit?0:ex,chosen,base,this.rep,p.lastExercise,p.lastWeight??0,this.age<.57,.95)
     if(ex&&!this.contest){
-      c.ratedKg=base;c.stationKg=this.repFilm.kg||chosen;c.loadStep=this.basisStep;c.owner=p.name
+      if(ex===4)c.benchActive=!c.benchExit&&this.repFilm.active
+      c.ratedKg=base;c.stationKg=c.benchExit&&this.benchKg?this.benchKg:this.repFilm.kg||chosen;c.loadStep=this.basisStep;c.owner=p.name
+      if(ex===4&&!c.benchExit)this.benchKg=c.stationKg
       if(c.link){
         const mate=room.players[slot?0:1]
         const stamp=Math.max(p.lastExercise===ex?p.lastRep:0,mate?.lastExercise===ex?mate.lastRep:0)
@@ -308,7 +348,11 @@ export function createPlayers(scene:Scene,camera:PerspectiveCamera,canvas:HTMLCa
   let effects=true,shake=true
   const figures=new Map<string,Figure>()
   const displayedWeights=new Set<number>()
+  const benchBars={mainPress:false,mainRackY:Number(pressBench.rackY),mainOccupant:''}
+  // Bench placement is a visual reservation, not the strength/weight lock.
+  const occupiedPressLanes=new Map<string,0|1>()
   scene.userData.playerLiftDisplays=displayedWeights
+  scene.userData.playerBenchBars=benchBars
   let zone=-1,lastAnchor:Anchor|null=null
   let anchors:Anchor[]=[]
   let collision:ReturnType<typeof scenery>=[]
@@ -326,13 +370,15 @@ export function createPlayers(scene:Scene,camera:PerspectiveCamera,canvas:HTMLCa
       shake=settings.shake
     },
     update(dt:number,time:number,room:RoomState,blocked:boolean){
+      benchBars.mainOccupant=''
       const me=room.players.find(p=>p.id===selfId)
       if(!me)return
-      displayedWeights.clear()
+      displayedWeights.clear();benchBars.mainPress=false;benchBars.mainRackY=pressBench.rackY
       const team=room.coop
       const busy=!!team&&team.zone===me.zone&&team.phase!=='invite'&&team.kind!=='marathon'&&team.kind!=='contest'
       input.blocked=blocked
       dt=Math.min(.1,Math.max(dt,0))
+      if(me.zone!==zone||wasTeam!==busy)occupiedPressLanes.clear()
       if(resetRequested||me.zone!==zone||wasTeam!==busy){
         motor.reset(me.pos.x,me.pos.y,me.pos.z,me.yaw)
         anchors=layout(me.zone)
@@ -371,13 +417,34 @@ export function createPlayers(scene:Scene,camera:PerspectiveCamera,canvas:HTMLCa
         figures.delete(id)
       }
       const partner=room.players.find(p=>p.id!==selfId&&p.online&&p.zone===zone)
+      const connectedHere=(p:PlayerState)=>!busy&&p.zone===zone&&p.online
+      const benchConfirmed=(p:PlayerState)=>connectedHere(p)&&(p.weightStation===4||
+        (p.lastExercise===4&&p.lastRep>0&&room.now-p.lastRep<1350))
+      const benchReturning=(p:PlayerState)=>connectedHere(p)&&!!figures.get(p.id)?.cue.benchTarget
+      for(const id of occupiedPressLanes.keys()){
+        const p=room.players.find(other=>other.id===id)
+        if(!p||(!benchConfirmed(p)&&!benchReturning(p)))occupiedPressLanes.delete(id)
+      }
+      const mainFree=()=>![...occupiedPressLanes.values()].includes(0)
+      // Keep incumbents through the entire approach and return. Confirmed
+      // snapshots reserve a free lane before a local-only, still pending E.
+      for(const p of room.players){
+        if(benchConfirmed(p)&&!occupiedPressLanes.has(p.id))occupiedPressLanes.set(p.id,mainFree()?0:1)
+      }
+      const pendingBench=training?.kind==='exercise'&&training.id==='4'?(mainFree()?0:1):undefined
       for(let i=0;i<room.players.length;i++){
         const player=room.players[i]
         if(!player.online||player.zone!==zone)continue
         let fig=figures.get(player.id)
         if(!fig){fig=new Figure(scene,player.id!==selfId);figures.set(player.id,fig)}
         const local=player.id===selfId
-        fig.update(dt,time,room,player,i,anchors,local?motor:null,busy,effects,local?training:undefined,editing)
+        fig.update(dt,time,room,player,i,anchors,local?motor:null,busy,effects,local?training:undefined,editing,
+          occupiedPressLanes.get(player.id)??(local?pendingBench:undefined))
+        if(fig.cue.benchTarget?.primary){
+          if(!benchBars.mainOccupant)benchBars.mainOccupant=player.id
+          benchBars.mainRackY=Math.max(benchBars.mainRackY,fig.avatar.benchRackHeight)
+          if(fig.avatar.holdingBenchBar)benchBars.mainPress=true
+        }
         if(local&&editing)previewCamera(camera,false)
         else if(local) orbit.follow(dt,input,fig.pos,fig.build.mass,anchors,busy,fig.cameraExercise,
           team?.objectId||0,team?.kind==='carry'||team?.kind==='push',fig.cinematic,
@@ -390,7 +457,9 @@ export function createPlayers(scene:Scene,camera:PerspectiveCamera,canvas:HTMLCa
       }
     },
     dispose(){
-      displayedWeights.clear();if(scene.userData.playerLiftDisplays===displayedWeights)delete scene.userData.playerLiftDisplays
+      displayedWeights.clear()
+      if(scene.userData.playerLiftDisplays===displayedWeights)delete scene.userData.playerLiftDisplays
+      if(scene.userData.playerBenchBars===benchBars)delete scene.userData.playerBenchBars
       input.dispose()
       link.dispose()
       for(const f of figures.values())f.dispose()

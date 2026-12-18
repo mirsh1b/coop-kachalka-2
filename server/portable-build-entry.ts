@@ -4,7 +4,7 @@ import { networkInterfaces } from 'node:os'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
 declare const __GYM_REVISION__: string
-const portableVersion='5.0.0'
+const portableVersion='5.0.1'
 
 const token = process.env.GYM_PORTABLE_TOKEN
 const saveDir = process.env.GYM_PORTABLE_SAVE_DIR

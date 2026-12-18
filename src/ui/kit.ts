@@ -13,6 +13,12 @@ export const n = (v:number) => {
   while(Math.abs(v)>=999.995 && i<units.length-1){v/=1000; i++}
   return fmt.format(v)+units[i];
 }
+/** An unmet strength requirement must not display a rounded 100%. */
+export const strengthGoalPercent=(ratio:number,detailed=false)=>{
+  const fraction=clamp(ratio),percent=fraction*100;
+  const rounded=detailed?Math.round(percent*100)/100:Math.round(percent);
+  return n(fraction<1&&rounded===100?Math.min(99.99,Math.round(percent*100)/100):rounded)+'%';
+};
 const paths:Record<string,string> = {
   add:'M12 5v14M5 12h14', right:'m5 12h14m-7-7 7 7-7 7', back:'M19 12H5m7-7-7 7 7 7', close:'M6 6l12 12M6 18 18 6',
   tick:'m4 12 5 5L20 6', play:'M6 4v16l14-8z', people:'M3 20v-2a5 5 0 0 1 5-5h2a5 5 0 0 1 5 5v2M5 7a4 4 0 1 0 8 0 4 4 0 1 0-8 0M16 4q6 3 0 6M18 14q4 1 3 6',

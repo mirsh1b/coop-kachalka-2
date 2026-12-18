@@ -74,15 +74,19 @@ export function settlePair(data:SaveData,before?:RoomState,action?:GameAction,ac
     p.talents={...g.talents};p.talentPoints=Math.max(0,g.budget-spent(g.talents))
   }
   // Evaluate real owned loadouts separately; a pair cannot stack both players' item sets.
-  // Legacy candidates preserve all pre-upgrade strength thresholds without summing old careers.
+  // Test each whole legacy body without summing or rewriting old careers.
   const opts:{power:number;body:Body;sum:number}[]=[]
   const earnedLegacy=trainedLegacy(g.base,g.legacy)
   const actual:typeof opts=[]
   players.forEach((p,i)=>{
     const b=modifiers(p,w,room.now)
     for(const body of [g.base,earnedLegacy[i]]){
-      const power=clamp(MUSCLES.reduce((n,k)=>n+body[k]*(1+b(k)),0)*(1+b('power')),1,1e32)
-      const value={power,body,sum:sum(body)};opts.push(value)
+      // Keep the full frozen raw body. Only real muscle equipment and explicit
+      // power bonuses may increase the two players' strength projection.
+      const raw=sum(body)
+      const force=MUSCLES.reduce((n,k)=>n+body[k]*(1+(k==='speed'||k==='stamina'?0:b(k))),0)
+      const power=clamp(force*(1+b('power')),1,1e32)
+      const value={power,body,sum:raw};opts.push(value)
       if(body===earnedLegacy[i])actual.push(value)
     }
   })

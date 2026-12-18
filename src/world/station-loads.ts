@@ -60,11 +60,12 @@ export function attachStationLoads(parent:Group){
       parent.add(origin)
       entries.push(row)
     },
-    update(dt:number,room:RoomState,zone:number,training?:Anchor|null,localId?:string){
+    update(dt:number,room:RoomState,zone:number,training?:Anchor|null,localId?:string,mainPressId?:string){
       const [a,b]=room.players as PlayerWeight[]
       const local=(a?.id===localId?a:b?.id===localId?b:undefined)
       const stage=zone===0?room.world.unlocked:zone
       const usable=(p:PlayerWeight|undefined):p is PlayerWeight=>!!p&&p.zone===zone&&p.online
+      const primaryPress=a?.id===mainPressId?a:b?.id===mainPressId?b:undefined
       const engaged=(p:PlayerWeight|undefined,id:number)=>usable(p)&&(p.weightStation===id||
         (p.lastExercise===id&&p.lastRep>0&&room.now-p.lastRep<1260))
       for(const row of entries){
@@ -72,8 +73,11 @@ export function attachStationLoads(parent:Group){
         const localWorking=local&&usable(local)&&(local.weightStation===id||
           (training?.kind==='exercise'&&Number(training.id)===id))
         const guest=engaged(a,id)?a:engaged(b,id)?b:undefined
-        const current=localWorking?local:guest??(usable(local)?local:usable(a)?a:usable(b)?b:undefined)
-        const owner=current&&(localWorking||guest===current)?current.name:''
+        // On this station the main and second rack are different physical objects.
+        // Use the rendered main occupant, not whichever athlete owns the camera.
+        const main=id===4&&usable(primaryPress)?primaryPress:undefined
+        const current=main??(localWorking?local:guest??(usable(local)?local:usable(a)?a:usable(b)?b:undefined))
+        const owner=main?.name??(current&&(localWorking||guest===current)?current.name:'')
         const selected=current?.stationWeights?.[id]
         const baseline=EXERCISES[id-1]?.weight??0
         if(row.playerId!==current?.id||row.stage!==stage||row.selected!==selected){
@@ -90,6 +94,10 @@ export function attachStationLoads(parent:Group){
           if(elapsed>=0&&elapsed<1030)lift=.13*Math.sin(Math.PI*MathUtils.clamp(elapsed/1030,0,1))
         }
         const confirmed=current?.lastExercise===id&&current.lastRep>0&&room.now-current.lastRep<1030?current.lastWeight:undefined
+        if(id===4&&row.shaft&&row.plates){
+          row.plates.root.position.y=row.shaft.position.y
+          row.dial.root.position.y=row.shaft.position.y+.293
+        }
         row.dial.update(confirmed??row.kg,row.rated,dt,lift,owner,row.basis)
         const viewer=usable(local)?local:current
         row.dial.labelVisible((!row.plates||row.shaft?.visible!==false)&&(!!owner||!!viewer&&Math.hypot(viewer.pos.x-row.a.x,viewer.pos.z-row.a.z)<7.8))

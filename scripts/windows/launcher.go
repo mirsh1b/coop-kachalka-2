@@ -21,7 +21,7 @@ import (
 	"unsafe"
 )
 
-const portableVersion = "5.0.0"
+const portableVersion = "5.0.1"
 
 var kernel = syscall.NewLazyDLL("kernel32.dll")
 var shell = syscall.NewLazyDLL("shell32.dll")
