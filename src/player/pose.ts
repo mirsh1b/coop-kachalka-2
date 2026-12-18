@@ -1,9 +1,10 @@
 import { Vector3 } from 'three'
 import { ease } from './movement'
+import { posePullup, type PullupRailTarget } from './pull-up'
 
 export type Cue={
   anim:string; exercise:number; phase:number; lift:number; coop:number; stride:number
-  load:number; sync:number; link:number; relay?:boolean; risk?:number; liftHeight?:number; gripBase?:number; gripSpan?:number; gripReach?:number; effort?:number; contact?:number; stationKg?:number; ratedKg?:number; loadStep?:number; owner?:string; rest?:number
+  load:number; sync:number; link:number; pullupRail?:PullupRailTarget; relay?:boolean; risk?:number; liftHeight?:number; gripBase?:number; gripSpan?:number; gripReach?:number; effort?:number; contact?:number; stationKg?:number; ratedKg?:number; loadStep?:number; owner?:string; rest?:number
 }
 export const neutral=():Cue=>({anim:'idle',exercise:0,phase:0,lift:0,coop:-1,stride:0,load:1,sync:0,link:0})
 const zero = new Vector3()
@@ -31,8 +32,8 @@ export class Pose {
   feet=[new Vector3(-.105,.105,0),new Vector3(.105,.105,0)]
   shoulders=[new Vector3(),new Vector3()]
   hips=[new Vector3(),new Vector3()]
-  blend(goal:Pose,dt:number){
-    const k=ease(19,dt)
+  blend(goal:Pose,dt:number){this.mix(goal,ease(19,dt))}
+  mix(goal:Pose,k:number){
     this.hip.lerp(goal.hip,k)
     this.pitch+=(goal.pitch-this.pitch)*k
     this.roll+=(goal.roll-this.roll)*k
@@ -130,12 +131,7 @@ export class Pose {
         this.heel=1.1
         foot.set(sign*stance,.21,-.797)
         hand.set(sign*(reach+.048),.129,.49)
-      } else if(ex===8){
-        this.hip.set(0,1.144+.449*effort,-.097+.041*effort)
-        this.pitch=-.106+.185*effort
-        this.head=-.184
-        foot.set(sign*stance,.503+.375*effort,-.375)
-        hand.set(sign*.41,2.24,0)
+
       } else if(ex===9){
         this.hip.set(0,1.327-.372*effort,-.134)
         this.pitch=.27+.24*effort
@@ -225,6 +221,8 @@ export class Pose {
         }
       }
     }
+    if(ex===8&&coop<0&&!cue.lift)posePullup(this,{shoulderX:reach-.021,torsoRise:0,headScale:1,chinBase:.205,
+      armLength:.63,legLength:.774,stance,statureFactor:0},phase)
     if((cue.rest??0)>0 && !ex && !cue.lift && coop<0){
       const f=cue.rest!,sway=.009*Math.sin(time*1.7)
       this.hip.y+=(.565+sway*.34-this.hip.y)*f

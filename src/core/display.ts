@@ -1,5 +1,5 @@
 import { WebGLRenderer, PerspectiveCamera, Scene, PCFSoftShadowMap, SRGBColorSpace } from 'three'
-import { PixelBudget } from './quality'
+import { PixelBudget, sharpPixelRatio } from './quality'
 import type { GameSettings } from '../../shared/types'
 import { show, ready, fail } from './veil'
 
@@ -10,7 +10,9 @@ export function makeDisplay(canvas: HTMLCanvasElement, context: WebGL2RenderingC
   renderer.shadowMap.type = PCFSoftShadowMap
   const camera = new PerspectiveCamera(52, 1, .055, 200)
   const budget = new PixelBudget()
+  const attachmentLimit=Math.min(context.getParameter(context.MAX_RENDERBUFFER_SIZE),context.getParameter(context.MAX_TEXTURE_SIZE))
   let quality:GameSettings['quality'] = 'medium'
+  let sharp = false
   let lastWidth=0, lastHeight=0, lastPixel=0
   let lost = false
   let retryTimer:number|undefined
@@ -18,7 +20,8 @@ export function makeDisplay(canvas: HTMLCanvasElement, context: WebGL2RenderingC
 
   const resize = () => {
     const w = Math.max(1, canvas.clientWidth), h = Math.max(1, canvas.clientHeight)
-    const pixel = budget.ratio(quality, w, h, window.devicePixelRatio)
+    const pixel = sharp ? sharpPixelRatio(w,h,window.devicePixelRatio,attachmentLimit)
+      : budget.ratio(quality,w,h,window.devicePixelRatio)
     if (Math.abs(lastPixel - pixel) < .001 && lastWidth===w && lastHeight===h) return
     lastWidth = w; lastHeight = h; lastPixel = pixel
     camera.aspect = w / h
@@ -68,14 +71,15 @@ export function makeDisplay(canvas: HTMLCanvasElement, context: WebGL2RenderingC
     get unavailable() { return lost },
     apply(settings:GameSettings) {
       renderer.shadowMap.enabled = settings.quality !== 'low'
-      if (quality !== settings.quality) {
+      if (quality !== settings.quality || sharp !== !!settings.sharp) {
         quality=settings.quality
+        sharp=!!settings.sharp
         budget.reset()
-        resize()
+        if(!lost) resize()
       }
     },
     render(scene:Scene, seconds:number) {
-      if (resizeTimer===undefined && budget.measure(seconds)) resize()
+      if (!sharp && resizeTimer===undefined && budget.measure(seconds)) resize()
       renderer.render(scene, camera)
     },
     purge() { renderer.renderLists.dispose() },

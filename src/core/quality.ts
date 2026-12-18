@@ -7,6 +7,17 @@ const presets = {
   high: {max: 1.7, pixels: 4100000, min: .75},
 }
 
+// Allow native pixel density up through a single 4K framebuffer. Very large or
+// very dense windows are capped to protect GPU memory, regardless of preset.
+const MAX_SHARP_PIXELS = 3840 * 2160
+const surfaceSize=(n:number)=>Number.isFinite(n)&&n>0?n:1
+export function sharpPixelRatio(width:number,height:number,deviceRatio:number,attachmentLimit=8192) {
+  const native=Number.isFinite(deviceRatio)&&deviceRatio>0?Math.min(deviceRatio,3):1
+  const w=surfaceSize(width),h=surfaceSize(height)
+  const max=Math.min(8192,surfaceSize(attachmentLimit))
+  return Math.min(native,Math.sqrt(MAX_SHARP_PIXELS/(w*h)),max/w,max/h)
+}
+
 /** Change resolution only after a sustained change in frame times; never change simulation, camera or UI scale. */
 export class PixelBudget {
   private used = 0

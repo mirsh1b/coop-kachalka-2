@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { io, type Socket } from 'socket.io-client'
-import { GEAR, ZONES } from '../../shared/rpg'
+import { GEAR, ZONES, preview, objectPreview } from '../../shared/rpg'
 import type { ClientEvents, ServerEvents, RoomState, Handshake, GameAction, Command } from '../../shared/types'
 
 type Client=Socket<ServerEvents,ClientEvents>
@@ -65,6 +65,17 @@ async function run(){
   const a=await client({op:'create',name:'Влад'})
   const b=await client({op:'join',name:'Юля',code:a.room().code})
   const team=[a,b]
+  // Scripted clients use real elapsed time and the same public press contract
+  // as a player. A click-series station is never completed by a single command.
+  async function perform(p:Awaited<ReturnType<typeof client>>,action:Extract<GameAction,{type:'train'|'lift'}>,rule:{target:number;minGapMs:number}|null,cooldown:number){
+    const last=p.me().lastRep
+    if(last)await sleep(Math.max(0,last+cooldown+40-Date.now()))
+    if(!rule){await p.act(action);return}
+    for(let i=0;i<rule.target;i++){
+      if(i)await sleep(Math.max(165,rule.minGapMs+45))
+      await p.act({...action,active:true})
+    }
+  }
   assert.ok(team.every(p=>p.me().level===1 && p.me().money===0 && p.me().totals.reps===0))
   await Promise.all(team.map(p=>p.send({op:'ready',value:true})))
   let location:Path=[[-1,4],[1,4]]
@@ -114,10 +125,15 @@ async function run(){
       const first=team[left],second=team[right]
       const pace=1620+((i*97)%310)
       const delay=i%6===5?710:180+((i*73)%220)
-      await first.act({type:'train',exerciseId,load:1,active:i%3===0})
+      const setStarted=Date.now()
+      const run=(p:typeof first,active:boolean)=>{
+        const info=preview(p.me(),exerciseId,1,p.room().world)
+        return perform(p,{type:'train',exerciseId,load:1,active},info.pressRule,info.cooldown)
+      }
+      const firstSet=run(first,i%3===0)
       await sleep(delay)
-      await second.act({type:'train',exerciseId,load:1,active:i%4===0})
-      await sleep(pace-delay)
+      await Promise.all([firstSet,run(second,i%4===0)])
+      await sleep(Math.max(0,pace-(Date.now()-setStarted)))
     }
     report()
   }
@@ -144,11 +160,14 @@ async function run(){
     location=stage
     await sleep(Math.max(0,countdown.startsAt-Date.now())+350)
     if (countdown.kind==='carry') await walk([[-1.2,4],[1.2,4]])
+    const rule=(countdown as typeof countdown & {tapRule?:{target:number;minGapMs:number}}).tapRule
+    assert.ok(rule,'server declared separate clicks')
     for (let n=0;n<countdown.target && b.room().coop?.phase!=='won';n++){
-      await a.act({type:'rep'})
-      await sleep(275)
-      if (b.room().coop?.phase!=='won') await b.act({type:'rep'})
-      await sleep(850)
+      if(n)await sleep(710)
+      for(let i=0;i<rule.target&&b.room().coop?.phase!=='won';i++){
+        await Promise.all(team.map(p=>p.act({type:'rep',startsAt:countdown.startsAt} as GameAction)))
+        if(i<rule.target-1)await sleep(Math.max(160,rule.minGapMs+45))
+      }
     }
     assert.ok(team.every(p=>p.room().coop?.phase==='won'))
     log('team lift '+objectId+', both clients got rewards')
@@ -158,7 +177,10 @@ async function run(){
   await series(1,30)
   await walk([[3.9,2.2],[3.9,5.8]])
   await walk([[6.35,2.75],[6.35,4.5]])
-  await Promise.all(team.map(p=>p.act({type:'lift',objectId:1})))
+  await Promise.all(team.map(p=>{
+    const info=objectPreview(p.me(),1,p.room().world)
+    return perform(p,{type:'lift',objectId:1,active:true},info.pressRule,info.cooldown)
+  }))
   await coop(1)
   await walk(station)
   while (!enough()) {

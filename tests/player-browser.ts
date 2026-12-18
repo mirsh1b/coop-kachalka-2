@@ -123,6 +123,11 @@ try{
   await until(()=>poses.at(-1)!.pos.z< -1.65,'walk past the bench to the stage')
   await k.up('w')
   await until(()=>poses.at(-1)?.anim==='idle','stop at stage')
+  if (!await page.locator('[data-do="team"]').count()) {
+    await k.down('d')
+    try{await until(()=>poses.at(-1)!.pos.x> -1.30,'enter the actual cooperative approach')}
+    finally{await k.up('d')}
+  }
   for(let j=0;j<12;j++){movePartner(4-(j+1)*.47);await sleep(88)}
   await page.waitForSelector('[data-do="team"]')
   await k.press('q')
@@ -133,16 +138,19 @@ try{
   await until(()=>phase('active'),'countdown')
   await page.waitForSelector('[data-do="repeat"]')
   const firstCarry=poses.length
+  const stage=patches.slice().reverse().find(p=>p.coop?.phase==='active')!.coop!
+  assert.ok(stage.startsAt>0,'a real active attempt is identified by its server clock')
+  // W is movement. Clicks are individual and can be made while carrying.
   await k.down('w')
-  await page.mouse.down()
-  for(let j=0;j<80&&!phase('won');j++){
-    movePartner(Math.min(4,-2+j*.37))
-    if(j%8===0)await act({type:'rep'})
-    if(j===14)await capture(page,'carry')
-    await sleep(97)
-  }
-  await k.up('w')
-  await page.mouse.up()
+  try{
+    for(let j=0;j<100&&!phase('won');j++){
+      movePartner(Math.min(4,-2+j*.51))
+      await page.mouse.click(428,230)
+      if(!phase('won'))await act({type:'rep',startsAt:stage.startsAt} as GameAction)
+      if(j===14)await capture(page,'carry')
+      await sleep(165)
+    }
+  }finally{await k.up('w')}
   assert.ok(phase('won'),'Carrying the couch did not reach zone 2')
   await until(()=>patches.some(p=>p.world?.unlocked===2),'unlock zone 2')
   await until(()=>patches.some(p=>p.coop===null&&p.tick>patches.find(s=>s.coop?.phase==='won')!.tick),'end of win')
@@ -151,7 +159,7 @@ try{
   await until(()=>poses.at(-1)?.anim==='flex','flex after carry')
   assert.ok(poses.at(-1)!.pos.z>3.64,'Snapped back after carry')
   await capture(page,'finished')
-  console.log('PASS Q, W + held mouse, couch, zone 2, no snap-back')
+  console.log('PASS Q, W + individual clicks, carrying, zone 2, no snap-back')
   await page.mouse.move(480,224)
   await page.mouse.down({button:'right'})
   await page.mouse.move(766,246,{steps:6})

@@ -195,10 +195,25 @@ test('С чистой парой: образ Юли, первый вес, про
     await expect(restHint).toBeVisible();
     const spent=await energy(page);
     expect(spent).toBeLessThan(95);
+    // Before E, subscribe to the actual card nodes. A small deficit can fill
+    // in under a second; polling the rendered card *after* a slow frame can
+    // miss a perfectly valid start and finish.
+    await page.evaluate(()=>{
+      document.body.dataset.qaRestRateSeen='no';
+      const find=(node:Node)=>node instanceof HTMLElement
+        ? (node.matches('[data-rest-rate]')?node:node.querySelector('[data-rest-rate]')):null;
+      const observer=new MutationObserver(records=>{
+        for(const record of records)for(const node of [...record.addedNodes,...record.removedNodes]){
+          if(find(node)?.textContent?.includes('энергии/с')){
+            document.body.dataset.qaRestRateSeen='yes';observer.disconnect();return;
+          }
+        }
+      });
+      observer.observe(document.body,{childList:true,subtree:true});
+    });
     await page.keyboard.press('KeyE');
-    const rest=page.locator('.gu-rest');
-    await expect(rest.locator('[data-rest-rate]')).toContainText('энергии/с');
-    await expect.poll(()=>energy(page),{timeout:2500,intervals:[80,100,120]}).toBeGreaterThan(spent);
+    await expect.poll(()=>page.evaluate(()=>document.body.dataset.qaRestRateSeen),{timeout:6500}).toBe('yes');
+    await expect.poll(()=>energy(page),{timeout:4500,intervals:[80,100,120]}).toBeGreaterThan(spent);
     expect(await energy(guest)).toBe(guestEnergy);
     expect(errors).toEqual([]);
   }finally{

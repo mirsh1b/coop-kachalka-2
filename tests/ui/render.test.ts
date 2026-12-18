@@ -34,6 +34,7 @@ describe('Русский интерфейс',()=>{
     const goal=layout(1).find(a=>a.kind==='coop')!;
     expect(objective(r,p,null)).toContain('слева');
     expect(objective(r,p,kit)).toContain('ЛКМ');
+    expect(objective(r,p,kit)).not.toMatch(/зел[её]н/i);
     expect(objective(r,p,kit)).not.toContain(zoneById(2).name);
     r.world.teamReps=90;
     expect(rendezvous(r,p,kit,zoneById(1).goal)).toContain('в центре');
@@ -57,10 +58,27 @@ describe('Русский интерфейс',()=>{
       expect(html).toContain('2. Ваша пара');
       if(c.id===1)expect(html).toContain('3/3');
       if(c.id===3)expect(html).toContain('Смен: 4');
-      if(c.id===4||c.id===5)expect(html).toContain('Зажмите W');
+      if(c.id===4||c.id===5)expect(html).toContain('Нажимайте отдельно от движения');
       r.coop.phase='won';
       expect(active.html(r,me,null)).not.toContain('data-do="repeat"');
     }
+  });
+  it('не описывает бонус синхронности как обязательный проход поздней серии',()=>{
+    const r=room(),me=r.players[0];
+    r.coop={phase:'active',kind:'earth',contestId:0,objectId:60,hostId:me.id,zone:12,
+      startsAt:r.now-2200,expiresAt:r.now+23000,progress:.1,target:18,sync:0,reps:{a:3,b:3},
+      lastRep:{a:r.now-200,b:r.now},origins:{},scores:[]};
+    const active=new Activity(()=>{},()=>{},()=>({room:r,me,near:null,blocked:false}));
+    active.sync(r,me);
+    expect(active.html(r,me,null)).toContain('Синхронность даёт бонус, но не обязательна');
+    expect(active.html(r,me,null)).not.toContain('В такт:');
+  });
+  it('объясняет отдельные нажатия, лёгкое удержание и экранные стрелки',()=>{
+    const r=room(),html=renderPage('help',r.players[0],r,initialFilters);
+    expect(html).toContain('серии требуют отдельных нажатий');
+    expect(html).toContain('удерживать только в лёгком подходе');
+    expect(html).toContain('экранными стрелками');
+    expect(html).not.toContain('удерживайте для серии');
   });
   it('показывает каждый раздел и формирует валидные команды с начала до конца игры',()=>{
     for(const level of [0,1,3,5,12]){

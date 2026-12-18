@@ -5,6 +5,7 @@ import {BONUSES,PETS,TALENTS,gearById,petLevel} from './content'
 import {clamp,fmt} from './state'
 import {trainingEffort,objectEffort} from './endurance'
 import {cardioSavings} from './cardio'
+import {soloTapRule,workDose} from './hardcore-tuning'
 import {stationLoad,weightOptions as stationOptions} from './loadout'
 export const weightOptions=(p:PlayerState,id:number,w:RpgWorld,anchorKg?:number)=>stationOptions(p,id,w,modifiers(p,w),anchorKg)
 
@@ -46,7 +47,7 @@ export const challengeHint=(room:RoomState)=>{
   const w=room.world
   if(w.won)return 'Земля поднята • свободная игра'
   const z=ZONES[w.unlocked-1]
-  if(z.id===1&&w.teamReps<3)return 'Начните у бутылок: E → удерживайте ЛКМ'
+  if(z.id===1&&w.teamReps<3)return 'Начните у бутылок: E → лёгкая разминка'
   if(z.id===1&&!w.coopLifts&&w.teamReps>=110&&teamPower(room)<z.required*.75)return 'Q у гантели: попробуйте парный подъём'
   if(teamPower(room)<z.required)return 'Мощь команды '+fmt(teamPower(room))+' / '+fmt(z.required)
   const trailing=room.players.find(v=>v.power<z.required*.15)
@@ -250,7 +251,7 @@ export function objectPreview(p:RpgPlayer,id:number,w:RpgWorld,b=modifiers(p,w))
   const teamReward=obj?teamPrize(w,obj.zone,obj.teamOnly&&!w.completed.includes(obj.zone)?'gate':'lift'):0
   const effective=obj&&!obj.teamOnly?liftPower(p,id,w):0
   const effort=obj&&!obj.teamOnly
-    ? objectEffort(p,obj.muscles,obj.required/Math.max(1,effective),zoneById(obj.zone),b)
+    ? objectEffort(p,obj.muscles,obj.required/Math.max(1,effective),zoneById(obj.zone),b,w.eventId===6)
     : {energy:Math.max(0,2*(1-b('endurance'))),intensity:0,recoveryDelayMs:0}
   const reward=obj?.teamOnly?teamReward:(obj?.reward??0)*(1+b('economy'))*(w.eventId===1?2:1)
   const firstBonus=p.totals.objects[id]?0:obj?.firstBonus??0
@@ -263,7 +264,9 @@ export function objectPreview(p:RpgPlayer,id:number,w:RpgWorld,b=modifiers(p,w))
       ? {target:Math.round(44+deficit*16),windowMs:8600,minGapMs:STRAIN_TAP_MS,maxGapMs:1200}
       : {target:Math.round(12+deficit*11),windowMs:3200,minGapMs:STRAIN_TAP_MS}
     : null
-  return {...effort,risk,reward,teamReward,firstBonus,weight:obj?.weight??0,cooldown:obj?.teamOnly?650:Math.round(950/(1+personalTempo(p,b)))}
+  const pressRule=obj&&!obj.teamOnly&&!risk?soloTapRule('lift',effort.intensity,obj.zone):null
+  const paidWork=workDose('lift',effort.intensity,obj?.zone??1,!!pressRule||!!risk)
+  return {...effort,risk,pressRule,workDose:paidWork,reward,teamReward,firstBonus,weight:obj?.weight??0,cooldown:obj?.teamOnly?650:Math.round(950/(1+personalTempo(p,b)))}
 }
 export function unlockedExercises(zone:number,w:RpgWorld) {
   return zone===0?zoneById(0).exercises.slice(0,Math.min(8,3+Math.floor(w.gymLevel*.6))):zoneById(zone).exercises
@@ -271,10 +274,12 @@ export function unlockedExercises(zone:number,w:RpgWorld) {
 export function preview(p:PlayerState,exerciseId:number,load:1|2|3,w:RpgWorld,allowCardio=true){
   const ex=EXERCISES[exerciseId-1], z=zoneById(p.zone||w.unlocked), b=modifiers(p,w)
   const cooldown=Math.round(950/(1+personalTempo(p,b)))
-  if(!ex)return {available:false,reason:'Этот тренажёр находится в другом зале',intensity:0,recoveryDelayMs:0,energy:0,weight:0,reward:0,cooldown,loadAmount:0}
+  if(!ex)return {available:false,reason:'Этот тренажёр находится в другом зале',intensity:0,recoveryDelayMs:0,energy:0,weight:0,reward:0,cooldown,loadAmount:0,pressRule:null,workDose:1}
   const terms=stationLoad(p,ex,load,w,b)
-  const effort=trainingEffort(p,ex,terms.weight,terms.weakest,terms.amount,z,b)
+  const effort=trainingEffort(p,ex,terms.weight,terms.weakest,terms.amount,z,b,terms.maxKg,w.eventId===6)
   if(allowCardio&&ex.mechanic!=='sync')effort.energy=Math.round(effort.energy*(1-cardioSavings(p))*100)/100
   const reward=Math.round(ex.reward*z.income*(1+.14*terms.amount)*(1+b('economy'))*(w.eventId===1?2:1))
-  return {...effort,...terms,available:!terms.reason,reward,cooldown,loadAmount:terms.amount}
+  const pressRule=terms.reason?null:soloTapRule('train',effort.intensity,z.id,ex.mechanic==='sync')
+  return {...effort,...terms,available:!terms.reason,reward,cooldown,loadAmount:terms.amount,pressRule,
+    workDose:workDose('train',effort.intensity,z.id,!!pressRule)}
 }

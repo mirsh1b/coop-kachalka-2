@@ -78,17 +78,18 @@ export const syncWindow=(a:PlayerState,b:PlayerState,w:RpgWorld)=>
   (w.friendship>=22?770:615)+clamp(Math.max(a.pingMs??0,b.pingMs??0)/2,0,200)
 
 /** Dose per player and tier. Throttling lives at the action boundary, never at the campaign gate. */
-export const DOSES=[605,730,995,1070,1140,1260,1310,1320,1400,1490,1840,2120]
-export function grow(p:PlayerState,w:RpgWorld,zone:number,muscles:Muscle[],factor:number,now:number) {
+export const DOSES=[605,730,995,1070,1140,1260,1310,1320,1400,1490,1925,2260]
+export function grow(p:PlayerState,w:RpgWorld,zone:number,muscles:Muscle[],factor:number,now:number,work=1) {
   const z=ZONES[zone-1]
-  // Explicit recovery now consumes some wall-clock time. An honest completed
-  // repeat contributes more to muscle work, without lowering the strength gates.
-  const dose=z.required*.5/DOSES[zone-1]*(zone===1?1.26:1.55)*clamp(factor,.4,4.2)
+  // A short beginner ramp and a taller endgame curve. Each confirmed
+  // challenge spends its own work factor without altering force gates.
+  const workUnits=clamp(Number.isFinite(work)?work:1,1,2.42)
+  const dose=z.required*.5/DOSES[zone-1]*(zone===1?1.20:1.55)*clamp(factor,.4,4.2)*workUnits
   const secondary=.5/Math.max(1,muscles.length-1)
   muscles.forEach((key,i)=>{
     const share=muscles.length===1?1:i===0?.5:secondary
     p.stats[key]=clamp(p.stats[key]+dose*share,1,1e30)
-    p.fatigue[key]=clamp((p.fatigue[key]||0)+.036*share,0,1)
+    p.fatigue[key]=clamp((p.fatigue[key]||0)+.036*share*(1+.38*(workUnits-1)),0,1)
   })
   updatePower(p,w,now)
   const mass=48+Math.pow(clamp((Math.log10(p.power)-Math.log10(6))/21,0,1),.68)*(p.spec==='builder'?184:169)

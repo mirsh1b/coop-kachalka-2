@@ -3,13 +3,13 @@ import {EXERCISES} from '../../shared/rpg'
 import {stationScale,weightOptions} from '../../shared/rpg/loadout'
 import type {Anchor,PlayerState,RoomState} from '../../shared/types'
 import {createWeightVisual,type WeightKind,type WeightBasis} from './load-appearance'
-import {teamLaneHalf} from './stations'
+import {dipDial,teamLaneHalf} from './stations'
 
 type PlayerWeight=PlayerState&{
   weightStation?:number;stationWeights?:Record<number,number>;lastWeight?:number
 }
 type Support={
-  kind:WeightKind;x?:number;y:number;z:number;
+  kind:WeightKind;x?:number;y:number;z:number;yaw?:number;
   /** A stationary free bar has the same lifetime as the rack representation. */
   separate?:true
 }
@@ -22,7 +22,7 @@ const placements:Readonly<Record<number,Support>>={
   6:{kind:'bar',y:.26,z:-.306,separate:true},
   7:{kind:'dial',y:.119,z:.747},
   8:{kind:'dial',y:.931,z:.102,x:.81},
-  9:{kind:'dial',y:.711,z:.556,x:.382},
+  9:{kind:'dial',...dipDial},
  10:{kind:'dial',y:1.319,z:.610},
  11:{kind:'dial',y:1.33,z:.681},
  12:{kind:'stack',y:.173,z:-.485},
@@ -49,6 +49,7 @@ export function attachStationLoads(parent:Group){
       origin.name='Настройка тренажёра '+id
       const dial=createWeightVisual(s.separate?'dial':s.kind)
       dial.root.position.set(s.x??0,s.separate?Math.max(.49,s.y+.293):s.y,s.separate?s.z+.167:s.z)
+      if(s.yaw!==undefined)dial.root.rotation.y=s.yaw
       const row:Entry={a,id,dial,shaft,rated:0,kg:0}
       if(s.separate){
         row.plates=createWeightVisual(s.kind,{label:false,start:id===17?teamLaneHalf+.75:.639,radius:id===17?.265:.214})

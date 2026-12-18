@@ -13,6 +13,7 @@ import { modifiers,restRecoveryPerSecond,REST_ASSIST_MULTIPLIER,updatePower } fr
 import { clamp,isGameAction,roll } from './state'
 import {leftRest,nearRest} from '../world/rest'
 import {startCardio,stepCardio,advanceCardio} from './cardio'
+import {clearPersonalTaps,missedPersonalTaps,PAIR_TRAIN_READY_MS} from './minigames'
 
 function fail(message:string):ActionResult { return {ok:false,message,events:[]} }
 function ok(...events:GameEvent[]):ActionResult {return {ok:true,events}}
@@ -34,6 +35,7 @@ export function applyAction(room:RoomState,playerId:string,action:GameAction,now
       const result=startCardio(room,p,now)
       if(result.ok){
         stand(p);p.liftAttempt=null;p.pendingSync=null
+        clearPersonalTaps(p);p.manualStreak=0
         leaveWeightStation(p);p.lastExercise=0;p.lastObject=0;p.combo=0
       }
       return result
@@ -46,7 +48,9 @@ export function applyAction(room:RoomState,playerId:string,action:GameAction,now
       return reason?fail(reason):ok()
     }
     case 'train':case 'lift':case 'strain':{
-      const result=action.type==='strain'?tapLift(room,p,action.objectId,now):train(room,p,action,now)
+      if(action.type==='strain'&&p.pressSet)return fail('Завершите серию или отойдите от снаряда')
+      const result=action.type==='strain'?tapLift(room,p,action.objectId,now):
+        train(room,p,action,now,undefined,undefined,undefined,true)
       if(result.ok&&p.cardio)p.cardio=null
       if(result.ok && room.coop?.kind==='marathon'){
         // A paired station sends one training event per confirmed participant.
@@ -57,12 +61,13 @@ export function applyAction(room:RoomState,playerId:string,action:GameAction,now
       }
       return result
     }
-    case 'invite':case 'accept':case 'cancel':case 'rep':case 'marathon':case 'push':case 'contest':
+    case 'invite':case 'accept':case 'cancel':case 'rep':case 'spotTap':case 'marathon':case 'push':case 'contest':
       {
         const result=cooperate(room,p,action,now)
         if(result.ok&&room.coop&&room.coop.phase!=='invite')for(const v of room.players)if(v.cardio)v.cardio=null
         if(result.ok && room.coop && room.coop.kind!=='marathon')for(const v of room.players){
           if(v.liftAttempt)v.liftAttempt=null
+          clearPersonalTaps(v);v.manualStreak=0
           leaveWeightStation(v)
           if(v.resting&&room.coop.phase!=='invite')stand(v)
         }
@@ -73,7 +78,10 @@ export function applyAction(room:RoomState,playerId:string,action:GameAction,now
     case 'assist':case 'boost':case 'share':case 'teleport':case 'ability':case 'union':
     case 'prestige':case 'cancelPrestige':{
       const result=support(room,p,action,now)
-      if(result.ok&&action.type==='teleport'){leaveWeightStation(p);if(p.cardio)p.cardio=null}
+      if(result.ok&&action.type==='teleport'){
+        clearPersonalTaps(p);p.manualStreak=0
+        leaveWeightStation(p);if(p.cardio)p.cardio=null
+      }
       return result
     }
     case 'travel': {
@@ -82,12 +90,14 @@ export function applyAction(room:RoomState,playerId:string,action:GameAction,now
       if(action.zone===p.zone) return fail('Вы уже здесь')
       if(p.cardio)p.cardio=null
       if(p.liftAttempt)p.liftAttempt=null
+      clearPersonalTaps(p);p.manualStreak=0
       leaveWeightStation(p);p.pendingSync=null; p.zone=action.zone; p.lastExercise=0; p.lastObject=0; p.combo=0
       return ok({type:'travel',playerId,zone:p.zone,message:zoneById(p.zone).name})
     }
     case 'stop':
       if(p.cardio)p.cardio=null
       if(p.liftAttempt)p.liftAttempt=null
+      clearPersonalTaps(p);p.manualStreak=0
       leaveWeightStation(p);p.pendingSync=null; p.lastExercise=0; p.lastObject=0; p.combo=0
       return ok()
     case 'rest':
@@ -96,6 +106,7 @@ export function applyAction(room:RoomState,playerId:string,action:GameAction,now
       if(!nearRest(p.pos)||p.pos.y>.25)return fail('Подойдите к зоне отдыха')
       if(p.energy>=p.maxEnergy&&!Object.values(p.fatigue).some(v=>v>.03))return fail('Силы восстановлены')
       if(p.liftAttempt)p.liftAttempt=null
+      clearPersonalTaps(p);p.manualStreak=0
       leaveWeightStation(p)
       if(p.cardio)p.cardio=null
       stand(p);p.resting={startedAt:now,x:p.pos.x,z:p.pos.z}
@@ -147,7 +158,8 @@ export function tick(room:RoomState,now:number):GameEvent[] {
       events.push({type:'rest',playerId:p.id,message:'Силы восстановлены'})
     }
     if(p.liftAttempt){const missed=missedLift(p,now);if(missed)events.push(missed)}
-    if(p.pendingSync&&now-p.pendingSync.at>1400){
+    if(p.pressSet){const missed=missedPersonalTaps(p,now);if(missed)events.push(missed)}
+    if(p.pendingSync&&now-p.pendingSync.at>PAIR_TRAIN_READY_MS){
       const id=p.pendingSync.exerciseId;p.pendingSync=null
       if(p.lastExercise!==id)leaveWeightStation(p)
     }

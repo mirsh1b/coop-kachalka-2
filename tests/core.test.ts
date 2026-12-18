@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { PixelBudget, detailSettings } from '../src/core/quality'
+import { PixelBudget, detailSettings, sharpPixelRatio } from '../src/core/quality'
 
 describe('Renderer budget', () => {
   it('uses physical pixel caps for ordinary and high-density displays', () => {
@@ -40,6 +40,15 @@ describe('Renderer budget', () => {
       for (let i=0;i<5400;i++) budget.measure(1/90)
       expect(current()).toBe(normal)
     }
+  })
+  it('renders native at 1080p and on bounded HiDPI without unbounded GPU attachments',()=>{
+    expect(sharpPixelRatio(1920,1080,1)).toBe(1)
+    expect(sharpPixelRatio(960,540,2)).toBe(2)
+    expect(sharpPixelRatio(3840,2160,2)).toBe(1)
+    expect(sharpPixelRatio(7680,4320,2)).toBe(.5)
+    expect(sharpPixelRatio(12000,160,1)*12000).toBeLessThanOrEqual(8192)
+    expect(sharpPixelRatio(3000,800,2,2048)*3000).toBe(2048)
+    expect(sharpPixelRatio(0,0,NaN)).toBe(1)
   })
   it('disables optional effects on low without overwriting user preference', () => {
     const settings={quality:'low' as const, sensitivity:1, effects:true, shake:false, music:0, sfx:0}

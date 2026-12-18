@@ -1,0 +1,111 @@
+/* Keep the working readout compact: one server count, then the two clocks. */
+#ui .press-series{display:grid;gap:.18em;min-width:0}
+#ui .press-counter strong{font-size:1.28em;line-height:1.15;font-variant-numeric:tabular-nums}
+#ui .press-counter small{color:#d4cbe3}
+#ui .press-counter strong small{font-size:.70em}
+#ui .press-series .meter{margin:.22em 0 .12em}
+#ui .press-series .meter i{background:linear-gradient(90deg,#be7aff,#ffd282);transition:width .105s linear}
+#ui .press-clocks{margin-top:.12em;min-width:0}
+#ui .press-message,#ui .press-partner{line-height:1.23;overflow-wrap:anywhere}
+#ui .press-message.red{color:#ffb5a6}
+#ui .series-work .work-action .press-primary,#ui .risky .risk-press{min-height:44px;touch-action:manipulation}
+#ui .gu-touch{display:none}
+#ui .gu-touch[hidden]{display:none!important}
+@media (max-width:700px){
+  #ui .gu-active>.gu-hint{bottom:8em;max-width:92vw;white-space:normal;text-align:center;z-index:2}
+  #ui .gu-work .work-action .gold{min-height:44px}
+  #ui .gu-work kbd,#ui .gu-active>.gu-hint kbd{display:none}
+  #ui .gu-work.paired{width:92vw}
+}
+@media (any-pointer:coarse) and (max-width:900px){
+  #ui .gu-touch:not([hidden]){
+    display:grid;position:absolute;bottom:8.2em;left:1.1em;z-index:3;
+    grid-template-columns:repeat(3,44px);grid-template-rows:repeat(2,44px);gap:4px;
+    pointer-events:none;
+  }
+  #ui .gu-touch .touch-arrow{
+    width:44px;height:44px;min-width:44px;line-height:1;padding:0;display:grid;place-items:center;
+    border:1px solid #d9b478a2;border-radius:.72em;background:#222027ef;color:#ffe5ba;
+    font:800 23px/1 system-ui,sans-serif;box-shadow:0 2px 7px #150c08a0;touch-action:none;
+  }
+  #ui .gu-touch .touch-arrow.held{background:#f3bc66;color:#24180e}
+  #ui .gu-touch [data-move="forward"]{grid-column:2;grid-row:1}
+  #ui .gu-touch [data-move="left"]{grid-column:1;grid-row:2}
+  #ui .gu-touch [data-move="back"]{grid-column:2;grid-row:2}
+  #ui .gu-touch [data-move="right"]{grid-column:3;grid-row:2}
+  #ui .gu-hud[data-touch-move="yes"] .gu-active>.gu-hint,#ui .gu-hud.touch-moving-work .gu-work{bottom:17em}
+  #ui .gu-work,#ui .gu-work.paired{width:min(92vw,39em);max-height:55vh;overflow:auto;overscroll-behavior:contain;touch-action:pan-y}
+  #ui .gu-work:not(.paired){bottom:8em}
+  #ui .gu-hud.touch-moving-work .gu-work{max-height:44vh}
+}
+@media (max-width:450px){
+  #ui .gu-hud>.gu-quick{max-width:52vw;gap:.42em}
+  #ui .gu-hud>.gu-energy{width:36vw}
+}
+
+#ui .weight-coach{display:grid;gap:.18em;padding:.35em .46em;border-top:1px solid #d6b98545}
+#ui .weight-coach-title{color:#f0d6ad;font-size:.78em;font-weight:750}
+#ui .weight-coach-grid{display:flex;flex-wrap:wrap;gap:.45em}
+#ui .weight-coach-option{display:grid;gap:.10em;text-align:left;min-width:0}
+#ui .weight-coach-option .gb{padding:.33em .65em;justify-content:flex-start;font-size:.9em}
+#ui .weight-coach-option .gb:disabled{opacity:.84;box-shadow:none}
+#ui .weight-coach-option small{font-size:.78em;line-height:1.24;padding-inline:.1em}
+#ui .weight-coach-rest{color:#ffd69e}
+
+#ui .press-spot-note{line-height:1.18;color:#cebddc}
+#ui .spot-action{white-space:nowrap}
+#ui .spot-action[aria-disabled="true"]{opacity:.6;cursor:default}
+#ui .spot-action[data-spot-state="ready"]{background:#243b35;border-color:#86dabc;color:#d7fff0;box-shadow:0 0 .8em #4dbaa439}
+
+#ui .press-team-meta{display:flex;align-items:center;justify-content:space-between;gap:.5em}
+#ui .press-keys{flex:none}
+#ui .gu-work.paired .work-action{flex-wrap:wrap}
+#ui .gu-work.paired .work-action>.gb{flex:1 0 auto;min-height:44px;white-space:nowrap}
+#ui .gu-work.paired .press-primary kbd{display:none}
+@media (max-width:700px){#ui .press-keys{display:none}}
+#ui .work-body{display:contents}
+/* At short window heights let the lifter stay on screen. Only the middle
+   details can scroll; the heading and action are always reachable. */
+@media (min-width:820px) and (min-height:500px) and (max-height:640px) and (pointer:fine){
+  #ui .gu-hud:has(>.gu-active>.gu-work[data-work-key]:not(.paired,.gu-rest)) .gu-goal{display:none}
+  #ui .gu-work[data-work-key]:not(.paired,.gu-rest):has(.press-clocks) :is(.work-meta,.weight-details){display:none}
+  #ui .gu-work[data-work-key]:not(.paired,.gu-rest){
+    display:flex;flex-direction:column;left:auto;right:1.1em;bottom:6.8em;transform:none;
+    width:clamp(17em,32.7vw,24em);max-height:min(46vh,24em);overflow:hidden;
+    gap:.32em;padding:.67em .72em!important;
+  }
+  #ui .gu-work[data-work-key]:not(.paired,.gu-rest)>.work-body{
+    display:grid;align-content:start;min-height:0;gap:.32em;flex:1 1 auto;
+    overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#756054 transparent;
+  }
+  #ui .gu-work[data-work-key]:not(.paired,.gu-rest)>:is(.work-head,.work-action){flex:none}
+  #ui .gu-work[data-work-key]:not(.paired,.gu-rest)>.work-action{
+    flex-wrap:wrap;padding:.32em .14em 0;border-top:1px solid #ad947a40;
+  }
+  #ui .gu-work[data-work-key]:not(.paired,.gu-rest)>.work-action>.gb{flex:1 0 auto;min-height:39px;white-space:nowrap}
+  #ui .gu-work[data-work-key]:not(.paired,.gu-rest)>.work-action kbd{display:none}
+}
+
+/* Personal, confirmed entries sit beside the selected plates, not in the team HUD. */
+#ui .weight-memory{display:flex;align-items:center;justify-content:space-between;gap:.4em .75em;
+  min-width:0;padding:.36em .53em;border:1px solid #89b5b33f;border-radius:.52em;background:#17272980}
+#ui .weight-memory-copy{display:grid;gap:.17em;min-width:0;line-height:1.23}
+#ui .weight-memory-copy small{color:#c7d7de;overflow-wrap:anywhere}
+#ui .weight-memory-copy b{color:#d8f5e8;font-variant-numeric:tabular-nums}
+#ui .weight-recall{flex:none;padding:.3em .54em;min-height:36px;white-space:nowrap}
+@media (pointer:coarse){#ui .weight-recall{min-height:44px}}
+
+#ui .gu-retry{width:min(25em,calc(100vw - 2.2em));gap:.45em}
+#ui .gu-retry p{margin:0;color:#ffdcaa;line-height:1.3}
+#ui .gu-retry .row{flex-wrap:wrap;gap:.45em}
+#ui .gu-retry .gb{white-space:nowrap}
+
+/* Reserve the meter lane for the largest common warning. A countdown or a
+   depleted gauge must not move the repeat button during an active tap series. */
+@media (max-width:450px) and (orientation:portrait){
+  #ui .gu-hud:has(>.gu-active>.gu-work[data-work-key])>.gu-energy :is(.energy-action:not([data-ability-running="true"]),.energy-rest-rule){display:none}
+  #ui .gu-hud:not(.touch-moving-work)>.gu-active>.gu-work[data-work-key]{bottom:11.9em}
+}
+@media (max-width:380px) and (orientation:portrait){
+  #ui .gu-hud:not(.touch-moving-work)>.gu-active>.gu-work[data-work-key]{bottom:12.9em}
+}

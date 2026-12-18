@@ -628,3 +628,17 @@
 #ui .weight-details{flex:1;min-width:0}
 #ui .weight-details small{max-width:100%;overflow-wrap:anywhere}
 #ui .goal-meter>strong{flex:none;white-space:nowrap}
+
+/* Looking at the draft is local. Expanded mode clears the view without losing edits. */
+#ui .look-compare{display:grid;gap:.32em;padding:.7em .07em .25em; flex:none}
+#ui .look-compare-buttons{display:flex;gap:.38em;flex-wrap:wrap;align-items:stretch}
+#ui .look-compare .gb{min-height:39px;white-space:nowrap;padding:.36em .65em}
+#ui .look-compare .look-choice{flex:1 0 auto}
+#ui .look-choice[aria-pressed="true"]{color:#fff0cf;background:#61492e;border-color:#c49d68}
+#ui .look-compare [data-look-status]{color:#bfd7d7}
+#ui .look-panel>.body[hidden]{display:none}
+#ui .shade.side.look-focus{align-items:flex-end;justify-content:center;padding:.70em;
+  background:linear-gradient(0deg,#090e1ad9 0%,transparent 28%)}
+#ui .look-focus>.look-panel{width:min(29em,96vw);padding:.76em .85em}
+#ui .look-focus>.look-panel .panel-head{padding-bottom:.44em}
+@media (pointer:coarse){#ui .look-compare .gb{min-height:44px}}

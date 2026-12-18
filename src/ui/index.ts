@@ -3,13 +3,18 @@ import { btn, esc, icon, kbd, kg, logo, meter, n } from './kit';
 import { Rewards } from './fx';
 import { GymScore } from './audio';
 import { Activity, updateRest } from './active';
+import { confirmedPressAt, contestRetry, keepContestRetry, retryContestReady, type ContestRetry } from './attempt-feedback';
+import { TouchMovement, touchMovementHTML } from './touch';
+import { keepWorkActions } from './work-dom';
+import { renderReadout } from './render-readout';
 import { cardioPanel, cardioPrompt, updateCardio } from './cardio';
 import { NAV, shortcuts, renderPage, initialFilters, command, summary } from './panels';
 import { objective, powers } from './coach';
-import { zoneById, EVENTS, EXERCISES } from '../../shared/rpg';
+import { zoneById, EVENTS, EXERCISES, CONTESTS } from '../../shared/rpg';
 import { guestLook, defaultLook, readLook, readSettings } from './preferences';
 import './style.css';
 import './visual.css';
+import './pressing.css';
 import manropeLicenseURL from './fonts/Manrope-OFL.txt?url';
 
 export interface UIHooks {
@@ -57,6 +62,8 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
   let near:Anchor|null=null, page='', lag=0, home='', panelOrigin='', code=inputCode(hooks.inviteCode()), nick=load('name').slice(0,18);
   let appearance=readLook(load('look')), settings=readSettings(load('settings'));
   let draft={...appearance};
+  let lookView:'before'|'after'='after',lookExpanded=false;
+  const previewLook=()=>lookView==='before'?appearance:draft;
   const loopback=['127.0.0.1','localhost','[::1]'].includes(location.hostname);
   type ShareLink={origin:string,name:string,radmin?:boolean};
   let lan:ShareLink[]|null=null, chosenOrigin='', loadingShare=loopback;
@@ -65,6 +72,9 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
   root.innerHTML=`<div class="gu-home"></div><div class="gu-hud"></div><div class="gu-overlay"></div><div class="gu-notice" role="status" aria-live="polite"></div><div class="gu-gains"></div>`;
   const get=(cls:string)=>root.querySelector<HTMLElement>('.gu-'+cls)!;
   const start=get('home'),hud=get('hud'), overlay=get('overlay'), notices=get('notice');
+  const gameCanvas=document.getElementById('game');
+  const refreshRenderReadout=gameCanvas instanceof HTMLCanvasElement?
+    renderReadout(gameCanvas,()=>page==='settings'?overlay.querySelector<HTMLElement>('[data-render-size]'):null,signal):()=>{};
   const gains=new Rewards(get('gains'),settings);
   root.classList.toggle('subtle',!settings.effects);
   const previous=new WeakMap<HTMLElement,string>();
@@ -81,7 +91,7 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
     // drops their transition state; item grids and modal DOM do not use this path.
     const gauges=el.matches('.gu-profile,.gu-goal,.gu-energy,.gu-active')?
       Array.from(el.querySelectorAll<HTMLElement>('.meter')):[];
-    el.innerHTML=html;
+    if(!el.matches('.gu-active')||!keepWorkActions(el,html))el.innerHTML=html;
     if(gauges.length){
       for(const gauge of Array.from(el.querySelectorAll<HTMLElement>('.meter'))){
         const index=gauges.findIndex(v=>v.className===gauge.className);
@@ -102,7 +112,7 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
     if(status&&shareStatus)status.textContent=shareStatus;
     previous.set(el,html);
     if(focused&&Object.hasOwn(focused,'petsHeading'))el.querySelector<HTMLElement>('[data-pets-heading]')?.focus({preventScroll:true});
-    if(focused?.do||focused?.filter){
+    if((focused?.do||focused?.filter)&&document.activeElement!==active){
       const items=el.querySelectorAll<HTMLElement>('[data-do]:not(:disabled),[data-filter]');
       for(const item of Array.from(items)){
         if(focused.do===item.dataset.do&&focused.filter===item.dataset.filter){
@@ -112,13 +122,18 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
     }
   };
   let filters={...initialFilters};
+  let retry:ContestRetry|undefined;
   const activity=new Activity(a=>hooks.action(a),display,()=>({room,me,near,blocked:blocked()||lag<0}));
+  const pointerPresses=new Set<number>();
+  const touch=new TouchMovement(root,(x,z)=>hooks.input?.(x,z),
+    ()=>!!room?.started&&!blocked()&&lag>=0&&hud.dataset.touchMove==='yes',signal);
+  const clearInputs=()=>{pointerPresses.clear();activity.release();touch.reset()};
   function put(cls:string,html:string){paint(hud.querySelector<HTMLElement>('.gu-'+cls)!,html)}
   function hideJoinOriginHelp(){
     const hint=start.querySelector<HTMLElement>('.join-origin-help');
     if(hint)hint.hidden=true;
   }
-  function notify(message:string,error=false,validation=false){
+  function notify(message:string,error=false,validation=false,tap=false){
     if(!message)return;
     if(!room&&home==='join'&&message==='Оба места в комнате заняты'){
       const hint=start.querySelector<HTMLElement>('.join-origin-help');
@@ -126,10 +141,14 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
     }
     if(error)score.cue('error');
     const cached=notices.lastElementChild;
-    if(cached?.textContent===message)return;
+    if(cached?.textContent===message){
+      if(tap&&cached instanceof HTMLElement)cached.dataset.tapFailure=String(room?.now??0);
+      return;
+    }
     while(notices.childElementCount>=3) notices.firstElementChild?.remove();
     const d=document.createElement('div'); d.className='toast'+(error?' warning':'');d.textContent=message;
     if(validation)d.dataset.validation='true';
+    if(tap)d.dataset.tapFailure=String(room?.now??0);
     notices.append(d);setTimeout(()=>d.remove(),error?4800:3300);
   }
   function characterOf(p?:PlayerState):'Влад'|'Юля'|undefined{
@@ -223,9 +242,18 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
       hud.innerHTML=`<div class="gu-profile glass"></div>
         <aside class="gu-rail"><div class="gu-friend glass"></div><div class="gu-goal glass"></div></aside>
         <div class="gu-zone glass"></div><div class="gu-energy glass"></div>
-        <section class="gu-active"></section><div class="gu-quick"></div>`;
+        <section class="gu-active"></section><section class="gu-retry-host" aria-live="polite"></section>
+        <div class="gu-quick"></div>${touchMovementHTML()}`;
     }
     hud.classList.toggle('cooperating',!!room.coop&&room.coop.phase!=='invite'&&room.coop.kind!=='marathon');
+    const working=activity.active||!!p.cardio||p.resting||!!room.coop&&room.coop.phase!=='invite'&&room.coop.kind!=='marathon';
+    const movingWork=!!room.coop&&(room.coop.kind==='carry'||room.coop.kind==='push')&&room.coop.phase!=='invite'&&room.coop.phase!=='won'||
+      activity.target?.kind==='exercise'&&EXERCISES[Number(activity.target.id)-1]?.mechanic==='move';
+    const moveVisible=!working||Boolean(movingWork)&&!p.cardio&&!p.resting;
+    hud.dataset.touchMove=moveVisible?'yes':'no';
+    hud.classList.toggle('touch-moving-work',Boolean(working&&moveVisible));
+    hud.querySelector<HTMLElement>('.gu-touch')!.hidden=!moveVisible;
+    if(!moveVisible)touch.reset();
     const paired='pairProgress' in w&&!!w.pairProgress;
     const xp=p.xpNext?n(p.xp)+' / '+n(p.xpNext)+(paired?' опыта команды':' опыта'):'Макс. уровень';
     put('profile',`<button type="button" class="hud-profile-link" data-do="nav:profile" aria-label="Открыть прокачку" title="Прокачка · Tab">${mini(p)}</button><div class="hud-identity">
@@ -253,6 +281,10 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
       if(!updateCardio(activeView,room,p))put('active',cardioPanel(room,p));
     }else if(near?.kind==='cardio'&&!room.coop&&!activity.active&&!p.resting)put('active',cardioPrompt(p));
     else if(room.coop||!updateRest(activeView,room,p))put('active',activity.html(room,p,near));
+    const showRetry=lag>=0&&!activity.active&&retryContestReady(retry,room,p);
+    put('retry-host',showRetry&&retry?`<section class="gu-invite gu-retry glass" aria-label="Повтор турнира">
+      <b>${esc(CONTESTS[retry.id-1].name)}</b><p>${esc(retry.message)}</p>
+      <div class="row">${btn('retryContest','Позвать ещё раз','people','gold')}${btn('dismissRetry','Закрыть','stop','plain')}</div></section>`:'');
     activity.connectMeter(activeView);
   }
   function refreshPanel(){
@@ -271,7 +303,7 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
       focusReturnAction=focusReturn?.dataset.do??'';
     }
     const navSwap=NAV.some(v=>v[0]===previousPage)&&NAV.some(v=>v[0]===dest);
-    if(dest==='look')draft={...appearance};
+    if(dest==='look'&&previousPage!=='look'){draft={...appearance};lookView='after';lookExpanded=false;}
     if(page==='look'&&dest!=='look')hooks.preview(appearance);
     page=dest;
     start.inert=hud.inert=!!page;
@@ -281,7 +313,7 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
       (focusReturn?.isConnected?focusReturn:fallback)?.focus({preventScroll:true});
       focusReturn=null;focusReturnAction='';return;
     }
-    activity.release();score.cue('open');
+    clearInputs();score.cue('open');
     if(document.pointerLockElement)document.exitPointerLock();
     if(page==='victory'&&room){
       overlay.innerHTML=`<div class="shade" data-do="dismiss"><section class="modal glass finale" role="dialog" aria-modal="true" aria-labelledby="modal-heading">
@@ -307,22 +339,55 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
       <div><small class="cap">${item?'Меню зала':page==='look'?'Редактор':'Параметры игры'}</small><h2 id="modal-heading">${title}</h2></div></div>
       ${item?'<span class="badge panel-wallet">'+icon('coin')+'<span class="wallet"></span><small>монет</small></span>':''}
       ${btn('back','Закрыть','close','square')}</div>
-    <div class="body">${nav}<div class="scroll">${item?'':page==='look'?customize():preferences()}</div></div></section></div>`;
+    ${page==='look'?lookToolbar():''}<div class="body">${nav}<div class="scroll">${item?'':page==='look'?customize():preferences()}</div></div></section></div>`;
+    if(page==='look')showLook();
     const menu=overlay.querySelector('nav');
     if(menu){menu.scrollTop=oldTop;menu.querySelector('.picked')?.scrollIntoView({block:'nearest'})}
     refreshPanel();
-    const focus=overlay.querySelector<HTMLElement>('.gnav .picked, .levels .picked, .setting input, .setting select');
+    refreshRenderReadout();
+    const focus=overlay.querySelector<HTMLElement>('.look-choice[aria-pressed="true"], .gnav .picked, .levels .picked, .setting input, .setting select');
     focus?.focus({preventScroll:true});
   }
   function back(){setPage(panelOrigin);panelOrigin=''}
   function preferences(){
     const choices=['low','medium','high'];
     const slider=(k:'sensitivity'|'music'|'sfx',label:string,max:number,min=0)=>`<label class="setting"><div class="line">${label}<b>${Math.round(settings[k]*100)}%</b></div><input type="range" min="${min}" max="${max}" step="1" value="${Math.round(settings[k]*100)}" data-set="${k}"></label>`;
-    const toggle=(k:'effects'|'shake',label:string)=>`<label class="setting line">${label}<input type="checkbox" data-set="${k}" ${settings[k]?'checked':''}></label>`;
+    const toggle=(k:'effects'|'shake'|'sharp',label:string)=>`<label class="setting line">${label}<input type="checkbox" data-set="${k}" ${settings[k]?'checked':''}></label>`;
     return `<div class="setting">Графика<div class="row levels">${choices.map((v,i)=>btn('quality:'+v,['Низкая','Средняя','Высокая'][i]!,'',v===settings.quality?'picked':'')).join('')}</div></div>
+      ${toggle('sharp','Чёткий 3D без адаптивного снижения')}<small data-render-size></small><small>Выше чёткость и нагрузка на видеокарту. Этот размер не влияет на интерфейс.</small>
       ${slider('sensitivity','Чувствительность мыши',250,25)}${toggle('shake','Тряска камеры')}${toggle('effects','Дополнительные эффекты')}
       ${slider('sfx','Громкость звуков',100)}${slider('music','Музыка',100)}${btn('back','Готово','tick','gold')}
       <a class="font-credits" href="${esc(manropeLicenseURL)}" target="_blank" rel="noopener">Шрифт Manrope · лицензия</a>`;
+  }
+  function lookToolbar(){
+    return `<div class="look-compare" aria-label="Сравнение внешности" role="group">
+      <div class="look-compare-buttons"><button type="button" class="gb plain look-choice" data-do="lookView:before"
+          aria-pressed="false" aria-label="До: сохранённый образ">До</button>
+        <button type="button" class="gb plain look-choice" data-do="lookView:after"
+          aria-pressed="true" aria-label="После: черновик">После</button>
+        <button type="button" class="gb plain look-expand" data-do="lookExpand" aria-pressed="false">Развернуть модель</button></div>
+      <small data-look-status role="status">Сейчас: черновик</small></div>`;
+  }
+  function showLook(){
+    if(page!=='look')return;
+    hooks.preview(previewLook());
+    const panel=overlay.querySelector<HTMLElement>('.look-panel');
+    if(!panel)return;
+    panel.closest('.shade')?.classList.toggle('look-focus',lookExpanded);
+    const body=panel.querySelector<HTMLElement>(':scope > .body');
+    if(body)body.hidden=body.inert=lookExpanded;
+    for(const button of panel.querySelectorAll<HTMLButtonElement>('.look-choice'))
+      button.setAttribute('aria-pressed',String(button.dataset.do==='lookView:'+lookView));
+    const expand=panel.querySelector<HTMLButtonElement>('.look-expand');
+    if(expand){
+      expand.setAttribute('aria-pressed',String(lookExpanded));
+      expand.textContent=lookExpanded?'К настройкам':'Развернуть модель';
+    }
+    const saveDraft=panel.querySelector<HTMLButtonElement>('[data-do="saveLook"]');
+    if(saveDraft)saveDraft.title='Сохранить черновик образа';
+    const status=panel.querySelector<HTMLElement>('[data-look-status]');
+    const label=lookView==='before'?'Сейчас: сохранённый образ':'Сейчас: черновик';
+    if(status&&status.textContent!==label)status.textContent=label;
   }
   function customize(){
     const color=(k:'skin'|'hair'|'shirt'|'shoes',label:string)=>`<label class="setting line">${label}<input type="color" data-color="${k}" value="${esc(draft[k])}"></label>`;
@@ -330,7 +395,7 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
     const role=characterOf(me);
     const hair=role==='Юля'?['Низкий хвост с пробором','Высокий хвост','Кудрявый пучок','Короткая стрижка','Бритая голова']:
       ['Квифф','Ирокез','Кудри','Ёжик','Бритая голова'];
-    const note=role?'Справа ваш образ. Напарник увидит изменения после сохранения.':
+    const note=role?'Сравните сохранённый образ с черновиком. Напарник увидит изменения только после сохранения.':
       'Это пример. В комнате можно настроить образ своего персонажа.';
     return `<p class="look-preview-note">${note}</p>`+
       color('skin','Тон кожи')+color('hair','Цвет волос')+select('style','Причёска',hair)+
@@ -389,6 +454,16 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
       case 'leave':return hooks.leave();
       case 'interact':return interact();
       case 'weight':if(arg==='up'||arg==='down')activity.changeWeight(arg==='up'?1:-1);return;
+      case 'weightAdvice':return activity.suggestedWeight(Number(arg));
+      case 'weightRecall':return activity.recallWeight();
+      case 'spot':if(activity.spot())score.cue('click');return;
+      case 'retryContest':{
+        if(!room||!me||blocked()||lag<0||!retry||activity.active||!retryContestReady(retry,room,me))return;
+        const contestId=retry.id;
+        retry=undefined;
+        hooks.action({type:'contest',contestId});display();return;
+      }
+      case 'dismissRetry':retry=undefined;display();return;
       case 'stop':score.cue('rack');return activity.stop();
       case 'rest':if(me?.resting)hooks.action({type:'stop'});return;
       case 'cardio':if(arg==='step'||arg==='stop')cardioAction(arg==='step'?'cardioStep':'cardioStop');return;
@@ -415,8 +490,11 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
       }
       case 'nav':panelOrigin='';return setPage(arg);
       case 'panel':panelOrigin=page;return setPage(arg);
-      case 'dismiss':case 'back':return back();
+      case 'dismiss':if(page==='look'&&lookExpanded)return;return back();
+      case 'back':return back();
       case 'quality':settings.quality=arg as GameSettings['quality'];prefChanged();return setPage('settings');
+      case 'lookView':if(page==='look'&&(arg==='before'||arg==='after')){lookView=arg;showLook()}return;
+      case 'lookExpand':if(page==='look'){lookExpanded=!lookExpanded;showLook()}return;
       case 'saveLook':appearance={...draft};save('look',JSON.stringify(appearance));if(room)hooks.look(appearance);return back();
     }
   }
@@ -424,18 +502,20 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
   root.addEventListener('keydown',e=>{
     if(e.code!=='Space'&&e.code!=='Enter')return;
     if(e.altKey||e.ctrlKey||e.metaKey)return;
-    const target=e.target instanceof HTMLElement?e.target.closest<HTMLButtonElement>('[data-do="repeat"],[data-do="cardio:step"]'):null;
-    if(!target||target.disabled)return;
-    // Keep an intentional keyboard activation equivalent to one tap, not a jump
-    // or a machine-assisted series of inputs from the OS key-repeat.
+    const target=e.target instanceof HTMLElement?e.target.closest<HTMLButtonElement>('[data-do="repeat"],[data-do="cardio:step"],[data-do="spot"]'):null;
+    if(!target||target.disabled||blocked())return;
     e.preventDefault();
-    if(!e.repeat)target.click();
+    if(!e.repeat){
+      if(target.dataset.do==='repeat')activity.tap();
+      else if(target.dataset.do==='spot')click('spot');
+      else cardioAction('cardioStep');
+    }
   },{signal});
   root.addEventListener('click',e=>{
     const target=e.target as HTMLElement, b=target.closest<HTMLElement>('[data-do]');
     if(!b||b.matches(':disabled')||(b.dataset.do==='dismiss'&&b!==target))return;
-    if(b.dataset.do!=='repeat'&&b.dataset.do!=='cardio:step')score.cue('click');
-    if(b.dataset.do==='repeat'&&e.detail===0){activity.press(-1);activity.release(-1)}
+    if(b.dataset.do!=='repeat'&&b.dataset.do!=='cardio:step'&&b.dataset.do!=='spot')score.cue('click');
+    if(b.dataset.do==='repeat'&&e.detail===0&&!('pointerType' in e&&e.pointerType))activity.tap();
     click(b.dataset.do!);
   },{signal});
   root.addEventListener('change',e=>{
@@ -457,18 +537,30 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
     const k=t.dataset.set;
     if(k){
       if(k==='shake'||k==='effects')settings[k]=t.checked;
+      if(k==='sharp'){if(t.checked)settings.sharp=true;else delete settings.sharp;}
       if(k==='sfx'||k==='music'||k==='sensitivity'){settings[k]=Number(t.value)/100;t.parentElement!.querySelector('b')!.textContent=t.value+'%'}
       prefChanged();
     }
     if(t.dataset.color||t.dataset.option){
       draft={...draft,[t.dataset.color||t.dataset.option!]:t.dataset.color?t.value:Number(t.value)};
-      hooks.preview(draft);
+      lookView='after';showLook();
     }
   },{signal});
+  // The canvas also binds Space to jump. Own that key only while an exercise
+  // or cardio is active and never inside a dialog or another focusable control.
   window.addEventListener('keydown',e=>{
-    if(e.ctrlKey||e.altKey||e.metaKey)return;
+    if(e.code!=='Space'||e.ctrlKey||e.altKey||e.metaKey||e.defaultPrevented||blocked()||lag<0)return;
+    if(e.target instanceof Element&&e.target.closest('button,input,select,textarea,a[href],[contenteditable]'))return;
+    if(!me?.cardio&&!activity.tapEnabled)return;
+    e.preventDefault();
+    if(e.repeat)return;
+    if(me?.cardio)cardioAction('cardioStep');else activity.tap();
+  },{capture:true,signal});
+  window.addEventListener('keydown',e=>{
+    if(e.ctrlKey||e.altKey||e.metaKey||e.defaultPrevented)return;
     if(page&&e.code==='Tab'){
-      const items=Array.from(overlay.querySelectorAll<HTMLElement>('button:not(:disabled),input,select,a[href]'));
+      const items=Array.from(overlay.querySelectorAll<HTMLElement>('button:not(:disabled),input,select,a[href]'))
+        .filter(el=>el.getClientRects().length>0&&!el.closest('[inert]'));
       const i=items.findIndex(v=>v===document.activeElement);
       if(i<0||(!e.shiftKey&&i===items.length-1)||(e.shiftKey&&i===0)){
         e.preventDefault();
@@ -479,16 +571,13 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
     if(e.repeat)return;
     if(e.code==='Enter'&&!room&&!page&&e.target instanceof HTMLInputElement){e.preventDefault();submit();return}
     if(e.code==='Escape'){
+      if(page==='look'&&lookExpanded){lookExpanded=false;showLook();return}
       if(page)back();
       else if(room){if(me?.cardio)cardioAction('cardioStop');else if(me?.resting)hooks.action({type:'stop'});else if(activity.active)activity.stop();else setPage(room.started?'help':'settings')}
       else if(home==='join')menu();
       return;
     }
     if(!room?.started||blocked())return;
-    if(me?.cardio&&e.code==='Space'){
-      if(!e.defaultPrevented){e.preventDefault();cardioAction('cardioStep')}
-      return;
-    }
     if(activity.target?.kind==='exercise'&&['Equal','Minus','NumpadAdd','NumpadSubtract'].includes(e.code)){
       e.preventDefault();activity.changeWeight(e.code==='Equal'||e.code==='NumpadAdd'?1:-1);return;
     }
@@ -500,7 +589,7 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
     else if(e.code==='KeyQ')team();
     else if(e.code==='KeyR')hooks.action({type:'ability'});
   },{signal});
-  const blocked=()=>!room||!!page||document.activeElement?.matches('input,textarea,select')===true;
+  const blocked=()=>!room||!!page||root.inert||document.hidden||document.activeElement?.matches('input,textarea,select,[contenteditable="true"]')===true;
   function team(){
     if(!room?.started||!me)return;
     if(room.coop&&room.coop.phase!=='invite')return;
@@ -531,20 +620,30 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
     }
   }
   window.addEventListener('pointerdown',e=>{
-    if(!room?.started||blocked()||e.button!==0)return;
-    const t=e.target as HTMLElement;
+    if(!room?.started||blocked()||lag<0||e.button!==0||e.defaultPrevented||
+      pointerPresses.has(e.pointerId))return;
+    const t=e.target instanceof Element?e.target:null;
+    if(!t)return;
+    const canvas=t.id==='game'&&e.pointerType!=='touch';
     if(me?.cardio){
-      if(t.id==='game'&&e.pointerType!=='touch')cardioAction('cardioStep');
+      if(canvas){pointerPresses.add(e.pointerId);cardioAction('cardioStep')}
       return;
     }
-    if(t.closest('[data-do="repeat"]')||t.id==='game'&&e.pointerType!=='touch')activity.press(e.pointerId)
+    const rep=t.closest<HTMLButtonElement>('[data-do="repeat"]');
+    if(canvas||rep&&!rep.disabled&&root.contains(rep)){
+      pointerPresses.add(e.pointerId);
+      activity.press(e.pointerId);
+    }
   },{signal});
-  for(const key of ['pointerup','pointercancel'] as const)window.addEventListener(key,e=>activity.release(e.pointerId),{signal});
-  window.addEventListener('blur',()=>activity.release(),{signal});
-  document.getElementById('game')?.addEventListener('webglcontextlost',()=>activity.release(),{signal});
-  document.addEventListener('visibilitychange',()=>activity.release(),{signal});
+  for(const key of ['pointerup','pointercancel'] as const)window.addEventListener(key,e=>{
+    pointerPresses.delete(e.pointerId);
+    activity.release(e.pointerId);
+  },{signal});
+  window.addEventListener('blur',clearInputs,{signal});
+  document.getElementById('game')?.addEventListener('webglcontextlost',clearInputs,{signal});
+  document.addEventListener('visibilitychange',clearInputs,{signal});
   let endAt=0;
-  function leave(){endAt=0;notices.replaceChildren();filters={...initialFilters};root.classList.remove('playing');hud.classList.remove('cooperating');gains.clear();score.reset();activity.stop(false);room=null;me=mate=undefined;near=null;panelOrigin='';setPage();paint(hud,'');menu();hooks.preview(appearance)}
+  function leave(){clearInputs();retry=undefined;endAt=0;notices.replaceChildren();filters={...initialFilters};root.classList.remove('playing');hud.classList.remove('cooperating');gains.clear();score.reset();activity.stop(false);activity.resetWeightHistory();room=null;me=mate=undefined;near=null;panelOrigin='';setPage();paint(hud,'');menu();hooks.preview(appearance)}
   let lastPanelRefresh=0;
   function update(next:RoomState,id:string){
     if(next.coop?.phase==='invite'&&next.coop.hostId!==id&&room?.coop?.phase!=='invite'&&page)notify('Вас зовут! Закройте меню и нажмите Q');
@@ -558,28 +657,38 @@ export function createUI(root:HTMLElement,hooks:UIHooks){
     }
     const first=!room,started=!room?.started&&next.started;
     room=next;me=room.players.find(p=>p.id===id);mate=room.players.find(p=>p.id!==id);
+    if(retry&&!keepContestRetry(retry,room,me))retry=undefined;
+    if(me){
+      const acknowledged=confirmedPressAt(room,me);
+      for(const toast of notices.querySelectorAll<HTMLElement>('[data-tap-failure]')){
+        if(acknowledged>Number(toast.dataset.tapFailure))toast.remove();
+      }
+    }
     if(first||started){start.innerHTML='';setPage();if(me)appearance={...me.look}}
-    if(me){activity.sync(next,me,lag);score.update(next,me)}
+    if(me){activity.sync(next,me);score.update(next,me)}
     display();
     if(page&&next.now-lastPanelRefresh>=600){lastPanelRefresh=next.now;refreshPanel()}
   }
   function ping(ms:number){
-    if(ms<0&&lag>=0&&room){activity.release();notify('Связь прервалась. Восстанавливаем…',true)}
+    if(ms<0&&lag>=0&&room){clearInputs();retry=undefined;hud.querySelector('.gu-retry-host')?.replaceChildren();notify('Связь прервалась. Восстанавливаем…',true)}
     if(ms>=0&&lag<0&&room)notify('Соединение восстановлено');
     lag=Math.round(ms);root.querySelectorAll('.gu-linkstate').forEach(el=>{el.innerHTML=titleStatus(lag)})}
   function events(list:GameEvent[]){
     for(const e of list){
       if(e.playerId&&e.playerId!==me?.id)continue;
       score.event(e);gains.event(e);
+      if(e.type==='train')activity.rememberTraining(e);
       if(e.type==='train'||e.type==='lift')activity.reward(e.money||0,e.message.startsWith('На пределе!')?'edge':e.critical?'critical':e.perfect?'perfect':e.message==='Синхронно!'?'sync':'plain');
       else if(e.type!=='level'&&e.type!=='unlock'&&e.type!=='victory'){
-        if(e.type==='error')activity.failed(e.objectId,e.message);
-        notify(e.message,e.type==='error');
+        const offer=room&&me&&lag>=0?contestRetry(e,room,me):undefined;
+        if(offer){retry=offer;display();continue}
+        if(e.type==='error')activity.failed(e.objectId,e.message,e.exerciseId,e.reason);
+        notify(e.message,e.type==='error',false,!!e.reason);
       }
     }
   }
   function nearby(anchor:Anchor|null){if(anchor?.id===near?.id&&anchor?.kind===near?.kind)return;near=anchor;activity.moved(near);display()}
-  function dispose(){abort.abort();gains.clear();activity.dispose();root.classList.remove('playing','subtle');root.replaceChildren()}
+  function dispose(){clearInputs();abort.abort();gains.clear();activity.dispose();root.classList.remove('playing','subtle');root.replaceChildren()}
   menu(!!code);hooks.settings({...settings});hooks.preview(appearance);
-  return {update,nearby,interact,status:notify,events,ping,blocked,dispose,leave,training:()=>activity.target,editing:()=>page==='look'?draft:null};
+  return {update,nearby,interact,status:notify,events,ping,blocked,dispose,leave,training:()=>activity.target,editing:()=>page==='look'?previewLook():null};
 }

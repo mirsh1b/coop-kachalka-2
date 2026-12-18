@@ -21,6 +21,8 @@ import (
 	"unsafe"
 )
 
+const portableVersion = "5.0.0"
+
 var kernel = syscall.NewLazyDLL("kernel32.dll")
 var shell = syscall.NewLazyDLL("shell32.dll")
 var windows = syscall.NewLazyDLL("user32.dll")
@@ -165,7 +167,7 @@ func main() {
 			msg("Игра уже запущена, но не отвечает. Подождите несколько секунд и попробуйте ещё раз.")
 			return
 		}
-		if st.mode == mode && request(st.port, st.token, false, "4.6.1") {
+		if st.mode == mode && request(st.port, st.token, false, portableVersion) {
 			showGame(st.port)
 			return
 		}
@@ -277,7 +279,7 @@ func main() {
 	}()
 	select {
 	case p := <-ready:
-		if !request(p, tok, false, "4.6.1") {
+		if !request(p, tok, false, portableVersion) {
 			stdin.Close()
 			msg("Игра не ответила на проверку.\nЖурнал: " + logPath)
 			return

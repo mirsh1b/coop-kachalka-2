@@ -1,11 +1,12 @@
 import { MathUtils, Vector3, type PerspectiveCamera } from 'three'
 import {arenaWalkRadius} from '../../shared/world/layout'
-import { epicLift, heldLiftSize } from '../world/lift-scale'
+import { challengeSize, epicLift, heldLiftSize } from '../world/lift-scale'
 import { deltaAngle, ease } from './movement'
 import type { Controls } from './controls'
 import type { Anchor } from '../../shared/types'
 const position=new Vector3()
 const wideAngles:Readonly<Record<number,number>>={39:56,41:61,46:61,49:56,56:68,60:71}
+const fitInPortrait=(aspect:number,margin:number)=>MathUtils.radToDeg(2*Math.atan(margin/Math.max(.38,aspect)))
 /** Contract arm before a wall, then tilt it up. Keeping the focal point fixed
  * avoids the camera jumping through the player when walking into a corner. */
 export function boom(out:Vector3,focus:Vector3,yaw:number,pitch:number,zoom:number,fixtures:Anchor[],ignore?:Anchor,zone=1){
@@ -70,6 +71,10 @@ export class Orbit {
       zoom=earth?8.66+lift*1.99:giant?7.53+lift*.71:advancing?6.1:6.28
       const epic=advancing?undefined:epicLift(objectId)
       if(epic){this.goal.y=epic.aimY+lift*.22;yaw=-.047;pitch=epic.pitch;zoom=epic.distance+lift*.9}
+      else if(this.camera.aspect<1&&objectId>0&&!epicLift(objectId)){
+        const width=challengeSize(objectId)
+        trainingFov=Math.max(trainingFov,fitInPortrait(this.camera.aspect,width*(advancing?.096:.0912)+.012))
+      }
     }else if(exercise){
       const id=exercise.kind==='exercise'?Number(exercise.id):0
       const floor=id===4||id===7||id===17
@@ -111,6 +116,15 @@ export class Orbit {
         pitch=id===17?.48:.23
         zoom=(id===17?5.39:6.11)+mass*.58
       }
+      if(id===8){
+        // The rail is always at the same world height. Tall people hang below
+        // it with bent knees, so adding their standing stature hides the feet.
+        // Shoot across the near aisle, not between the neighbouring upright frames.
+        this.goal.set(pairCenter??target.x,.71,exercise.z)
+        const pair=pairCenter!==undefined
+        yaw=(exercise.x<0?1:-1)*(pair?.94:.86)
+        pitch=.19;zoom=pair?7.08:6.27
+      }
       if(exercise.kind==='lift'){
         // Shoot down the gaps between consecutive display stands. A fixed
         // diagonal would cut through the tournament board and, for the last
@@ -140,6 +154,9 @@ export class Orbit {
           const size=heldLiftSize(pickup);this.goal.y=1.28+size*.125
           this.goal.z+=.42;zoom=5.1+size*.72;pitch=.21
           yaw=exercise.z < -6?-.89:-.75
+          if(pair&&this.camera.aspect<1){
+            trainingFov=Math.max(trainingFov,fitInPortrait(this.camera.aspect,.365+(size-1.90)*.078))
+          }
         }
       }
       if(exercise.kind==='cardio'){
@@ -148,7 +165,7 @@ export class Orbit {
         yaw=-1.52;pitch=.21;zoom=4.36+mass*.54
         this.goal.y=.68
       }
-      if(record>0&&exercise.kind!=='lift'){
+      if(record>0&&exercise.kind!=='lift'&&id!==8){
         yaw+=Math.sin(record*Math.PI)*.21
         zoom-=Math.sin(record*Math.PI)*.135
       }
@@ -203,14 +220,21 @@ export class Orbit {
     if(this.reveal>.001&&!coop&&!exercise){
       this.goal.y+=this.reveal*.70;pitch+=(-.055-pitch)*this.reveal;zoom+=this.reveal*2.15
     }
-    if(!coop){
+    const onPullup=exercise?.kind==='exercise'&&exercise.id==='8'
+    if(!coop&&!onPullup){
       const onBench=exercise?.kind==='exercise'&&[4,7,17].includes(Number(exercise.id))
       const sitting=!exercise&&showcase!==undefined
       this.goal.y+=stature*(exercise?.kind==='lift'?.36:onBench?.22:exercise?.kind==='exercise'?.30:sitting?.38:.53)
       zoom+=stature*(onBench?.80:exercise?.kind==='lift'?1.29:exercise||sitting?1.04:.75)
-    }else if(!advancing&&!epicLift(objectId)){this.goal.y+=stature*.12;zoom+=stature*.58}
+    }else if(coop&&!advancing&&!epicLift(objectId)){this.goal.y+=stature*.12;zoom+=stature*.58}
     const epicFov=coop&&!advancing&&!!epicLift(objectId)
-    const targetFov=epicFov?(wideAngles[objectId]||58)+(this.camera.aspect<1&&objectId===41?6:0):trainingFov+12*this.reveal
+    // The widest deep hull needs a little more horizontal room in portrait.
+    // Preserve the 71° desktop framing, the same world dimensions, and the
+    // existing damped projection transition through the pickup.
+    const deepPortrait=epicFov&&objectId===60&&this.camera.aspect<1?
+      MathUtils.radToDeg(2*Math.atan(.640/Math.max(.38,this.camera.aspect))):0
+    const targetFov=epicFov?Math.max((wideAngles[objectId]||58)+(this.camera.aspect<1&&objectId===41?6:0),deepPortrait):
+      trainingFov+12*this.reveal
     if(Math.abs(this.camera.fov-targetFov)>.02){
       this.camera.fov+= (targetFov-this.camera.fov)*(this.initialized?ease(4.7,dt):1)
       this.camera.updateProjectionMatrix()
@@ -223,7 +247,7 @@ export class Orbit {
     boom(position,this.focus,this.yaw,this.pitch,this.zoom,anchors,exercise,coop?1:zone)
     this.camera.position.lerp(position,this.initialized?ease(22,dt):1)
     this.camera.lookAt(this.focus)
-    if(shake&&record>.78&&exercise?.kind!=='lift')this.camera.rotateZ(.015*Math.sin(record*49)*(record-.78)/.22)
+    if(shake&&record>.78&&exercise?.kind!=='lift'&&!onPullup)this.camera.rotateZ(.015*Math.sin(record*49)*(record-.78)/.22)
     this.initialized=true
   }
 }

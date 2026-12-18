@@ -240,8 +240,37 @@ describe('real HTTP + Socket.IO over loopback, disposable saves',()=>{
       const [a,b]=await Promise.all([client(),client()])
       await resume(a,fixture.tickets[0])
       await resume(b,fixture.tickets[1])
-      const rep:Command={op:'action',action:{type:'train',exerciseId}}
-      expect((await command(a,1,rep)).ok).toBe(true)
+      const rep:Command={op:'action',action:{type:'train',exerciseId,active:true}}
+      type Wire={pressSet?:{count:number;target:number;minGapMs:number}}
+      async function separateSeries(socket:Client,id:string,startSeq:number,verifyFirst:boolean){
+        let progress:Wire['pressSet']
+        const watch=(patch:import('../../shared/types').RoomPatch)=>{
+          const delta=patch.players?.find(p=>p.id===id) as Wire|undefined
+          if(delta&&'pressSet' in delta)progress=delta.pressSet
+        }
+        socket.on('patch',watch)
+        try{
+          let seq=startSeq
+          expect((await command(socket,++seq,rep)).ok).toBe(true)
+          expect(progress?.count).toBe(1)
+          expect(progress?.target).toBeGreaterThan(1)
+          if(verifyFirst){
+            const first=store.load(fixture.code)!.room
+            expect(first.world.teamReps).toBe(0)
+            expect(first.players.every(p=>!p.pendingSync)).toBe(true)
+            expect((await command(socket,seq,rep)).ok).toBe(true)
+            expect(progress?.count).toBe(1)
+          }
+          const target=progress!.target,gap=progress!.minGapMs
+          for(let i=1;i<target;i++){
+            await pause(Math.max(160,gap+45));expect((await command(socket,++seq,rep)).ok).toBe(true)
+          }
+          expect(progress?.count??0).toBe(0)
+          return seq
+        }finally{socket.off('patch',watch)}
+      }
+      const firstId=fixture.tickets[0].id, secondId=fixture.tickets[1].id
+      const seq=await separateSeries(a,firstId,0,true)
       const queued=store.load(fixture.code)!.room
       expect(queued.players[0].pendingSync?.exerciseId).toBe(exerciseId)
       expect(queued.world.teamReps).toBe(0)
@@ -251,9 +280,9 @@ describe('real HTTP + Socket.IO over loopback, disposable saves',()=>{
       const next=await client()
       const back=await resume(next,fixture.tickets[1])
       expect(back.room.players[0].pendingSync).toBeNull()
-      expect((await command(next,1,rep)).ok).toBe(true)
+      await separateSeries(next,secondId,back.ticket.seq,false)
       expect(store.load(fixture.code)!.room.world.teamReps).toBe(0)
-      expect((await command(a,2,rep)).ok).toBe(true)
+      await separateSeries(a,firstId,seq,false)
       const paired=store.load(fixture.code)!.room
       expect(paired.world.teamReps).toBe(2)
       expect(paired.players.every(p=>!p.pendingSync && p.totals.exercises[exerciseId]===1)).toBe(true)

@@ -16,6 +16,9 @@ describe('Сохранённые настройки и внешность',()=>{
     expect(readSettings('{"sensitivity":12}').sensitivity).toBe(2.5);
     const valid={quality:'high',sensitivity:.92,shake:false,effects:false,music:0,sfx:.23};
     expect(readSettings(JSON.stringify({...valid,unrelated:13}))).toEqual(valid);
+    expect(readSettings(JSON.stringify({...valid,sharp:true}))).toEqual({...valid,sharp:true});
+    expect(readSettings(JSON.stringify({...valid,sharp:'true'}))).toEqual(valid);
+    expect(readSettings(JSON.stringify({...valid,sharp:false}))).toEqual(valid);
     const stale={skin:'#008cba',hair:['#d34591'],shirt:'red;',shoes:'#fff',style:5,face:1.5,accessory:-1};
     expect(readLook(JSON.stringify(stale))).toEqual({...defaultLook,skin:'#008cba'});
     const look={...guestLook,style:4,face:2,accessory:3};

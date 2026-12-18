@@ -3,6 +3,9 @@ import { timingSafeEqual } from 'node:crypto'
 import { networkInterfaces } from 'node:os'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
+declare const __GYM_REVISION__: string
+const portableVersion='5.0.0'
+
 const token = process.env.GYM_PORTABLE_TOKEN
 const saveDir = process.env.GYM_PORTABLE_SAVE_DIR
 const lockedPort=process.env.GYM_PORTABLE_PORT
@@ -49,7 +52,9 @@ server.http.prependListener('request', (req:IncomingMessage,res:ServerResponse) 
   if (typeof supplied!=='string' || !/^[0-9a-f]{32}$/.test(supplied) ||
       !timingSafeEqual(Buffer.from(supplied),Buffer.from(token))) return
   res.setHeader('X-Gym-Portable',token)
-  res.setHeader('X-Gym-Version','4.6.1')
+  res.setHeader('X-Gym-Version',portableVersion)
+  if(typeof __GYM_REVISION__!=='undefined'&&/^[0-9a-f]{40}$/.test(__GYM_REVISION__))
+    res.setHeader('X-Gym-Commit',__GYM_REVISION__)
   if (req.headers['x-gym-stop']==='1') res.once('finish',stop)
 })
 const host = mode === 'lan' ? '0.0.0.0' : '127.0.0.1'

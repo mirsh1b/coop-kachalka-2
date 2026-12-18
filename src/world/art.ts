@@ -111,6 +111,11 @@ export class Form {
     q.setFromEuler(e.set(pitch,yaw,roll,'YXZ'))
     return this.draw(cube,x,y,z,w,h,d,tint)
   }
+  /** Paint on an existing surface with one sided, shared opaque geometry. */
+  paint(x:number,y:number,z:number,w:number,h:number,tint:Tint,yaw=0,pitch=0,roll=0) {
+    q.setFromEuler(e.set(pitch,yaw,roll,'YXZ'))
+    return this.draw(geom('paint-quad',()=>new T.PlaneGeometry()),x,y,z,w,h,1,tint)
+  }
   cushion(x:number,y:number,z:number,w:number,h:number,d:number,tint:Tint,yaw=0,pitch=0,roll=0) {
     q.setFromEuler(e.set(pitch,yaw,roll,'YXZ'))
     return this.draw(geom('soft-block',softBlock),x,y,z,w,h,d,tint)
@@ -140,8 +145,8 @@ export class Form {
     q.identity()
     return this.draw(g,x,y,z,w,h,d,tint)
   }
-  rod(a:V,b:V,r:number,tint:Tint,seg=8) {
-    const g=geom('c'+seg+':1',()=>new T.CylinderGeometry(1,1,1,seg))
+  rod(a:V,b:V,r:number,tint:Tint,seg=8,caps=true) {
+    const g=geom((caps?'c':'open-c')+seg+':1',()=>new T.CylinderGeometry(1,1,1,seg,1,!caps))
     v.set(b[0]-a[0],b[1]-a[1],b[2]-a[2]); const h=v.length()
     if(h<1e-5) return this
     q.setFromUnitVectors(up,v.normalize())

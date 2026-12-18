@@ -7,6 +7,7 @@ import { Controls } from './controls'
 import { Movement, nearest, deltaAngle, ease, railSpeed } from './movement'
 import { Orbit, previewCamera } from './camera'
 import { neutral } from './pose'
+import type { PullupRailTarget } from './pull-up'
 import { stationScale, weightOptions } from '../../shared/rpg/loadout'
 import { CARDIO_GAP_MS, EXERCISES } from '../../shared/rpg'
 import { RepFilm,repLength } from './rep-film'
@@ -46,6 +47,9 @@ class Figure {
   gear:Outfit={}
   private gearId=''
   private repFilm=new RepFilm()
+  private pullupRail:PullupRailTarget={x:0,y:0,z:0,yaw:0}
+  private previousPullup?:Anchor
+  get cameraExercise(){return this.exercise??(this.avatar.pullupDismounting?this.previousPullup:undefined)}
   private linkedStamp=0
   private linkedAge=0
   private linkedLength=.85
@@ -95,6 +99,7 @@ class Figure {
     c.risk=c.liftHeight=c.effort=c.contact=c.stationKg=c.ratedKg=c.rest=undefined
     c.coop=-1
     c.relay=false
+    c.pullupRail=undefined
     this.contest=false
     c.link=0
     c.load=p.lastLoad||1
@@ -222,6 +227,12 @@ class Figure {
         const broad=Math.min(1,Math.max(0,(bodyGrowth-.22)/(BARE_END-BARE_START-.22)))
         this.props.place(this.goal,a,c,slot,shared,broad*broad*(3-2*broad))
         facing=a.yaw
+        if(c.exercise===8){
+          const rail=this.pullupRail
+          rail.x=this.goal.x;rail.y=this.goal.y;rail.z=this.goal.z;rail.yaw=facing
+          c.pullupRail=rail
+          this.previousPullup=a
+        }
       }
     }else if(c.anim==='idle'){
       if(this.celebration>0)c.anim='victory'
@@ -246,7 +257,10 @@ class Figure {
     }
     const base=ex?this.basisKg:0
     const chosen=ex?(p.stationWeights?.[ex]??(p.weightStation===ex&&p.weightLocked&&p.lastExercise===ex?p.lastWeight:undefined)??base):0
-    this.repFilm.update(dt,ex,chosen,base,this.rep,p.lastExercise,p.lastWeight??0,this.age<.57,.95)
+    // An accepted rep can arrive while the avatar is still approaching the
+    // rail. Reserve its film then start the full motion as the hands connect.
+    const filmDt=ex===8&&c.pullupRail&&!this.avatar.pullupReady?0:dt
+    this.repFilm.update(filmDt,ex,chosen,base,this.rep,p.lastExercise,p.lastWeight??0,this.age<.57,.95)
     if(ex&&!this.contest){
       c.ratedKg=base;c.stationKg=this.repFilm.kg||chosen;c.loadStep=this.basisStep;c.owner=p.name
       if(c.link){
@@ -265,10 +279,13 @@ class Figure {
     if(isMoving(c.anim)||isLocomotor(c.exercise)||c.exercise===11){
       c.stride+=dt*(c.anim==='sprint'?15:c.anim==='walk'||c.exercise===11?8:12)
     }
+    const landing=!!this.previousPullup&&this.zone===p.zone&&!editing&&!c.exercise&&!c.lift&&c.coop<0&&!(c.rest??0)&&
+      (c.anim==='idle'||c.anim==='tired')&&(this.avatar.pullupReady||this.avatar.pullupDismounting)
+    if(landing)facing=this.previousPullup!.yaw
     const snap=this.zone!==p.zone||this.pos.distanceToSquared(this.goal)>32||this.wasEditing!==preview
     this.wasEditing=preview
     this.zone=p.zone
-    const weight=snap?1:ease(self?28:15,dt)
+    const weight=snap?1:ease(landing?8:self?28:15,dt)
     this.pos.lerp(this.goal,weight)
     this.yaw+=deltaAngle(facing,this.yaw)*(snap?1:ease(18,dt))
     this.avatar.root.position.copy(this.pos)
@@ -319,7 +336,7 @@ export function createPlayers(scene:Scene,camera:PerspectiveCamera,canvas:HTMLCa
       if(resetRequested||me.zone!==zone||wasTeam!==busy){
         motor.reset(me.pos.x,me.pos.y,me.pos.z,me.yaw)
         anchors=layout(me.zone)
-        collision=[...anchors,...scenery(me.zone)]
+        collision=[...anchors,...scenery(me.zone),...((scene.userData.worldLoadCollision as ReturnType<typeof scenery>|undefined)??[])]
         zone=me.zone
         wasTeam=busy
         resetRequested=false
@@ -362,7 +379,7 @@ export function createPlayers(scene:Scene,camera:PerspectiveCamera,canvas:HTMLCa
         const local=player.id===selfId
         fig.update(dt,time,room,player,i,anchors,local?motor:null,busy,effects,local?training:undefined,editing)
         if(local&&editing)previewCamera(camera,false)
-        else if(local) orbit.follow(dt,input,fig.pos,fig.build.mass,anchors,busy,fig.exercise,
+        else if(local) orbit.follow(dt,input,fig.pos,fig.build.mass,anchors,busy,fig.cameraExercise,
           team?.objectId||0,team?.kind==='carry'||team?.kind==='push',fig.cinematic,
           fig.contest||((fig.cue.rest??0)>.46)||['dance','flex','victory','joy'].includes(fig.cue.anim)?fig.yaw:undefined,
           shake,team?.progress,fig.props.pairCenter,partner?.pos,fig.avatar.stature,me.zone)

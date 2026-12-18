@@ -43,7 +43,8 @@ test('Карта: все переходы, повторный вход и вос
     await active(12)
     for (const id of [1,2,3,4,5,6,7,8,9,10,11,12,0,1]) {
       await page.keyboard.press('KeyM')
-      await button('do:travel:'+id).click()
+      // The HUD now also offers the next hall, but this test uses the Map.
+      await page.locator('.modal [data-do="do:travel:'+id+'"]').click()
       await active(id)
     }
     for (let i=0;i<2;i++) {

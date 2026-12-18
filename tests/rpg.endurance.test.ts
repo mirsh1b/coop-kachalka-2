@@ -1,5 +1,6 @@
 import {describe,it,expect} from 'vitest'
 import {makePair} from '../scripts/balance/sim'
+import {confirmed} from './rpg5-review/approach'
 import {applyAction,MUSCLES,objectPreview,preview,tick,updatePower} from '../shared/rpg'
 
 function player(force=1){
@@ -7,7 +8,11 @@ function player(force=1){
   for(const key of MUSCLES)p.stats[key]*=force
   updatePower(p,room.world,start);p.energy=p.maxEnergy
   tick(room,start)
-  const action=(exerciseId:number)=>applyAction(room,p.id,{type:'train',exerciseId},room.now)
+  const action=(exerciseId:number)=>{
+    const output=confirmed(room,p,{type:'train',exerciseId},room.now)
+    room.now=output.at
+    return output.result
+  }
   const step=(ms:number)=>{room.now+=ms;return tick(room,room.now)}
   return {room,p,partner,start,action,step}
 }
@@ -30,7 +35,10 @@ describe('personal endurance and meaningful rest',()=>{
     expect(heavy.intensity).toBeGreaterThan(1.2)
     const out=nonstop(6,1),adapted=nonstop(6,2),light=nonstop(1,1)
     expect(out.reps).toBeGreaterThanOrEqual(5);expect(out.reps).toBeLessThanOrEqual(12)
-    expect(adapted.reps).toBeGreaterThanOrEqual(out.reps*2)
+    // V2 pays more useful work for a committed hard set. A novice adapts
+    // slightly within its first set; neither it nor the practiced athlete is
+    // granted extra stamina for micro-taps. The gap still must be meaningful.
+    expect(adapted.reps).toBeGreaterThanOrEqual(Math.ceil(out.reps*1.6))
     expect(adapted.reps).toBeGreaterThanOrEqual(15);expect(adapted.reps).toBeLessThanOrEqual(30)
     expect(light.reps).toBeGreaterThan(adapted.reps)
   })

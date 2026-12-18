@@ -89,20 +89,25 @@ test('Длинный подход: два независимых отсчёта,
     // Let the server snapshot and the enabled button settle before starting a new series.
     await sleep(95);
 
-    // Real mouse input. Absolute cadence gives us headroom under software WebGL
-    // without shortening the server window, manipulating clocks, or calling reducers.
-    const start=performance.now();
-    for(let i=0;i<60;i++){
-      const remaining=start+124*i-performance.now();
-      if(remaining>0)await sleep(remaining);
-      await click();
+    // Real clicks at a legal cadence. If browser scheduling bunches a packet
+    // near the server min-gap, at most four extra physical presses are allowed
+    // inside the unchanged 8.6 s window. Never catch up with a burst of clicks.
+    const started=performance.now();
+    let last=started-118,attempted=0;
+    while(!confirmed&&attempted<64&&performance.now()-started<8300){
+      const wait=last+118-performance.now();
+      if(wait>0)await sleep(wait);
+      last=performance.now();
+      await click();attempted++;
     }
-    await expect.poll(()=>sent,{timeout:750}).toBe(62);
+    expect(attempted).toBeGreaterThanOrEqual(60);
+    expect(sent).toBeLessThanOrEqual(2+attempted);
     // The effect pool recycles flying labels if the same lift completes several
     // quests. Check the real server event AND the inline status, not that transient effect.
     await expect(page.locator('.gu-work.is-lifted .risk-hint, .gu-work .earn-total.edge')).toBeVisible({timeout:2200});
     await expect(wallet).not.toHaveText(money,{timeout:2600});
-    await expect.poll(()=>confirmed,{timeout:750}).toBe(1);
+    await expect.poll(()=>confirmed,{timeout:950}).toBe(1);
+    await expect.poll(()=>sent,{timeout:800}).toBeGreaterThanOrEqual(62);
     await expect(station).not.toHaveClass(/is-straining/);
     expect(errors).toEqual([]);
   }finally {

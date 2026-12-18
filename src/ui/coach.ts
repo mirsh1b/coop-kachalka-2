@@ -10,7 +10,7 @@ export function rendezvous(room:RoomState,p:PlayerState,near:Anchor|null,tip:str
   if(w.won)return 'Нажмите Esc, чтобы открыть меню';
   if(p.zone!==w.unlocked)return 'Карта · M → зал '+w.unlocked;
   if(w.unlocked===1&&w.teamReps<3){
-    if(near?.kind==='exercise')return 'Жмите сами в зелёной зоне для бонуса';
+    if(near?.kind==='exercise')return 'Жмите ЛКМ или Пробел. В серии считайте отдельные нажатия';
     return 'Бутылки на стойке слева от входа';
   }
   if(tip!==goal)return goal;
@@ -49,7 +49,8 @@ export function restDestination(p:PlayerState,near?:Anchor|null):string{
 export function powers(room:RoomState,p:PlayerState,near?:Anchor|null){
   const now=room.now,w=room.world;
   const time=(until:number)=>Math.ceil((until-now)/1000)+' с';
-  const action=p.abilityUntil>now?'Способность · '+time(p.abilityUntil):
+  const abilityRunning=p.abilityUntil>now;
+  const action=abilityRunning?'Способность · '+time(p.abilityUntil):
     p.spec?'R · '+(p.abilityReady<=now?'Способность готова':time(p.abilityReady)):'Tab · Прокачка';
   const buffs=[
     p.boostedUntil>now?'Помощь друга '+time(p.boostedUntil):'',
@@ -62,7 +63,7 @@ export function powers(room:RoomState,p:PlayerState,near?:Anchor|null){
     `<small class="energy-rest-guide" title="Энергия возвращается только в зоне отдыха. Подойдите к ней и нажмите E.">${esc(restDestination(p,near))}${p.energy<=0?'<span>Идти можно и без энергии</span>':''}</small>`:
     ratio<1?'<small class="energy-rest-rule">Восстанавливается только в зоне отдыха</small>':'';
   return `<div class="line energy-meta" data-warning="${ratio<.2}"><b>${icon('power')} ${ownEnergy?'Моя энергия':'Энергия'}</b><strong>${n(Math.floor(p.energy))} <small>/ ${n(Math.floor(p.maxEnergy))}</small></strong></div>
-    ${meter(ratio,'blue')}${note}<small class="energy-action">${action}</small>
+    ${meter(ratio,'blue')}${note}<small class="energy-action" data-ability-running="${abilityRunning}">${action}</small>
     ${buffs.length?'<small class="ok buffs">'+buffs.join(' · ')+'</small>':''}`;
 }
 
@@ -74,8 +75,18 @@ export function invitation(room:RoomState,p:PlayerState,title:string|undefined){
   const item=c.objectId?LIFTABLES[c.objectId-1]:null;
   const place=item?(item.teamOnly?'Золотой круг в центре зала':'Стойка с предметом справа от входа'):'';
   const seconds=Math.max(0,Math.ceil((c.expiresAt-room.now)/1000));
-  return `<section class="gu-invite glass"><div class="cap">Вдвоём <span>${seconds} с</span></div><b>${esc(title)}</b>
+  return `<section class="gu-invite glass" data-stable-work="invite:${esc(c.hostId)}:${c.expiresAt}"><div class="cap">Вдвоём <span>${seconds} с</span></div><b>${esc(title)}</b>
     <p>${mine?'Ждём ответа напарника':esc(host)+' приглашает вас'}</p>
-    ${place?'<small>'+esc(place)+'</small>':''}<div class="row">
+    ${place?'<small>'+esc(place)+'</small>':''}<div class="row" data-stable-work="invite-actions">
     ${mine?'':btn('do:accept','Принять','tick','gold',false,'Q')}${btn('do:cancel','Отмена','close')}</div></section>`;
+}
+
+/** Only a completed ordinary hall offers this shortcut. The real server travel
+ * action still checks access, and each player chooses it independently. */
+export function nextHallButton(room:RoomState,p:PlayerState){
+  const zone=p.zone,next=zone+1;
+  if(!room.started||room.coop||p.resting||p.cardio||p.pressSet||p.liftAttempt||p.pendingSync||
+    !Number.isInteger(zone)||zone<1||!zoneById(next)||next>room.world.unlocked||
+    !room.world.completed.includes(zone))return '';
+  return btn('do:travel:'+next,'В следующий зал','map','slate hall-forward');
 }

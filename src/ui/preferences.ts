@@ -22,6 +22,7 @@ export function readSettings(raw:string):GameSettings {
   };
   return {
     quality:x.quality==='low'||x.quality==='medium'||x.quality==='high'?x.quality:defaults.quality,
+    ...(x.sharp===true?{sharp:true as const}:{}),
     sensitivity:number('sensitivity',.25,2.5),
     shake:typeof x.shake==='boolean'?x.shake:defaults.shake,
     effects:typeof x.effects==='boolean'?x.effects:defaults.effects,

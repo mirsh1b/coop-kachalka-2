@@ -1,25 +1,18 @@
-import type { Anchor, PlayerState, RoomState, GameAction } from '../../shared/types';
+import type { Anchor, PlayerState, RoomState, GameAction, GameEvent } from '../../shared/types';
 import { EXERCISES, LIFTABLES, BONUSES, CONTESTS, preview, liftPower, standings, objectPreview, weightOptions, restRecoveryPerSecond } from '../../shared/rpg';
-import { syncWindow } from '../../shared/rpg/reward';
-import { cursor, type MeterMode } from './timing';
-import { invitation, restDestination } from './coach';
+import { invitation, nextHallButton, restDestination } from './coach';
+import { stationAdvice, type StationAdvice } from '../../shared/rpg/station-coach';
+import { weightCoach } from './weight-advice';
+import { WeightHistory, weightMemoryHTML } from './weight-memory';
 import { btn, clamp, esc, kbd, kg, meter, n } from './kit';
+import { coopTapOf, pressClock as riskClock, pressRuleOf, pressRulesText, pressSeries, pressSetOf, spotNote, spotState, type SpotState } from './pressing';
 
-const moves = {
-  timing:'Нажимайте в зелёной зоне',
-  hold:'Удерживайте ЛКМ для повторов',
-  rhythm:'Ловите ритм в зелёной зоне',
-  move:'Удерживайте ЛКМ в движении',
-  sync:'Нажимайте вместе с напарником'
-};
 const isKit=(a?:Anchor|null)=>a?.kind==='exercise'||a?.kind==='lift';
 const same=(a?:Anchor|null,b?:Anchor|null)=>a?.kind===b?.kind&&a?.id===b?.id;
-const bar=(kind:MeterMode)=>`<div class="effort" aria-label="Шкала усилия"><i></i><b></b></div><small class="effort-tag">${kind==='coop'?'Ориентир общего ритма':kind==='sync'?'Зелёный сектор · ответ напарнику':kind==='move'?'Зелёный сектор · в движении':'Зелёный сектор · точный повтор'}</small>`;
 type RepFeedback='plain'|'perfect'|'critical'|'sync'|'edge';
 type RiskClock={el:HTMLElement;fill:HTMLElement|null;seconds:HTMLElement|null;ends:number;duration:number;isGap:boolean};
-const riskClock=(ends:number,duration:number,label='',isGap=false)=>`<div class="risk-clock ${isGap?'risk-gap':''}" data-risk-clock="${ends}" data-window="${duration}">
-  <i data-risk-fill></i>${label?`<small>${label}</small>`:''}<b data-risk-seconds>${n(duration/1000)} с</b></div>`;
-const hold=(disabled=false)=>btn('repeat','Повтор','gym','gold',disabled,'ЛКМ');
+const repeatButton=(disabled=false,manual=false,label=manual?'Нажать':'Повтор')=>
+  btn('repeat',label,'gym','gold'+(manual?' press-primary':''),disabled,'ЛКМ / Пробел');
 const weightFrozen=(p:PlayerState,id:number)=>!!(p.weightStation===id&&p.weightLocked||p.pendingSync?.exerciseId===id);
 
 // Rest ticks change numbers, not controls. Keep the focused/clicked button alive
@@ -45,13 +38,19 @@ export function updateRest(view:HTMLElement,room:RoomState,p:PlayerState):boolea
 
 export class Activity {
   private anchor:Anchor|null=null;
+  private weightHistory=new WeightHistory();
   private baseline=0;
   private reps=0;
   private amount=0;
   private feedback:RepFeedback='plain';
   private feedbackUntil=0;
   private attemptError='';
+  private pressMiss?:{message:string;since:number;until:number};
   private riskClocks:RiskClock[]=[];
+  private spotControl?:HTMLButtonElement;
+  private spotHint?:HTMLElement;
+  private spotRequest?:{startsAt:number;until:number};
+  private adviceCache?:{key:string;until:number;advice:StationAdvice};
   private pointer:number|null=null;
   private repeatId?:number;
   private at=0;
@@ -59,12 +58,7 @@ export class Activity {
   private lastTick=0;
   private lastPointer=-10000;
   private raf=0;
-  private meter?:HTMLElement|null;
-  private mode:MeterMode='timing';
-  private ping=0;
-  private markerBase=0;
-  private moving=false;
-  private pairedUntil=0;
+  private compactClock=0;
   private weightPending?:{exercise:number;kg:number;until:number;changesValue:boolean};
   private wasCoop=false;
   private timerText=-1;
@@ -79,8 +73,8 @@ export class Activity {
   get target(){return this.anchor}
   get serverNow(){return this.serverAt+performance.now()-this.at}
   get countdown(){return this.timerText}
-  sync(room:RoomState,p:PlayerState,lag=0){
-    this.ping=clamp(lag,500);
+  sync(room:RoomState,p:PlayerState){
+    this.weightHistory.sync(room,p.id);
     if(room.now!==this.lastTick){
       this.lastTick=room.now;
       this.at=performance.now();this.serverAt=room.now;
@@ -93,31 +87,44 @@ export class Activity {
       const a=this.weightPending;
       if(room.now>=a.until||p.weightStation===a.exercise&&p.stationWeights?.[a.exercise]===a.kg)this.weightPending=undefined;
     }
-    this.markerBase=nowCoop?room.coop!.startsAt:p.lastRep;
-    this.moving=['walk','sprint','run'].includes(p.anim);
-    const friend=room.players.find(v=>v.id!==p.id),queued=friend?.pendingSync;
-    this.pairedUntil=friend&&queued&&queued.exerciseId===Number(this.anchor?.id)?
-      queued.at+syncWindow(p,friend,room.world):0;
     if(this.anchor)this.reps=Math.max(0,p.totals.reps-this.baseline);
+    const start=room.coop?.taps?.[p.id]?.startedAt??p.pressSet?.startedAt??p.liftAttempt?.startedAt;
+    if(this.pressMiss&&start!==undefined&&start>=this.pressMiss.since)this.pressMiss=undefined;
   }
   connectMeter(el:HTMLElement){
-    this.meter=el.querySelector<HTMLElement>('.effort b');
     this.riskClocks=Array.from(el.querySelectorAll<HTMLElement>('[data-risk-clock]'),clock=>({
       el:clock, fill:clock.querySelector<HTMLElement>('[data-risk-fill]'), seconds:clock.querySelector<HTMLElement>('[data-risk-seconds]'),
       ends:Number(clock.dataset.riskClock),duration:Number(clock.dataset.window),isGap:clock.classList.contains('risk-gap')
     }));
-    if((this.meter||this.riskClocks.length)&&!this.raf){
+    const firstClock=this.riskClocks[0];
+    if(!firstClock)this.compactClock=0;
+    else if(this.compactClock!==firstClock.ends){
+      this.compactClock=firstClock.ends;
+      const compactBody=el.querySelector<HTMLElement>('.work-body');
+      if(compactBody&&compactBody.clientHeight>0&&compactBody.scrollHeight>compactBody.clientHeight){
+        const progress=firstClock.el.closest('.press-series')??firstClock.el.closest('.risk-clocks')??firstClock.el;
+        const excess=progress.getBoundingClientRect().bottom-compactBody.getBoundingClientRect().bottom;
+        if(excess>0)compactBody.scrollTop+=excess+3;
+      }
+    }
+    this.spotControl=el.querySelector<HTMLButtonElement>('[data-do="spot"]')??undefined;
+    this.spotHint=el.querySelector<HTMLElement>('[data-spot-hint]')??undefined;
+    if((this.riskClocks.length||this.spotControl)&&!this.raf){
       const update=()=>{
-        const meter=this.meter?.isConnected?this.meter:null;
         const clocks=this.riskClocks;
-        if(!meter&&!clocks.some(v=>v.el.isConnected)){this.raf=0;return}
+        if(!clocks.some(v=>v.el.isConnected)&&!this.spotControl?.isConnected){this.raf=0;return}
         const now=this.serverNow;
-        if(meter){
-          // The next command reaches the server approximately one round trip after its snapshot.
-          const arrival=now+this.ping;
-          const x=cursor(this.mode,arrival,this.markerBase,this.pairedUntil>=arrival,this.moving);
-          meter.style.transform='translate3d('+(x*100).toFixed(2)+'%,0,0)';
-          meter.parentElement?.classList.toggle('is-target',x>=.35&&x<=.65);
+        if(this.spotControl?.isConnected){
+          const {room,me}=this.latest(),c=room?.coop;
+          if(c&&me){
+            const state=this.currentSpot(c,me,room?.players.find(v=>v.id!==me.id),now);
+            if(this.spotControl.dataset.spotState!==state){
+              this.spotControl.dataset.spotState=state;
+              this.spotControl.setAttribute('aria-disabled',String(state!=='ready'));
+              this.spotControl.title=spotNote[state];
+            }
+            if(this.spotHint&&this.spotHint.textContent!==spotNote[state])this.spotHint.textContent=spotNote[state];
+          }
         }
         for(const clock of clocks){
           if(!clock.el.isConnected)continue;
@@ -135,16 +142,46 @@ export class Activity {
       update();
     }
   }
+  private currentSpot(c:NonNullable<RoomState['coop']>,p:PlayerState,partner:PlayerState|undefined,now=this.serverNow):SpotState{
+    const state=spotState(c,p,partner,now);
+    const pending=this.spotRequest;
+    return state!=='used'&&pending?.startsAt===c.startsAt&&now<pending.until?'settling':state;
+  }
+  spot():boolean{
+    const {room,me,blocked}=this.latest(),c=room?.coop;
+    if(!me||!room?.started||blocked||!c||c.kind==='marathon'||c.phase!=='active'&&c.phase!=='divine'||
+      this.currentSpot(c,me,room.players.find(v=>v.id!==me.id))!=='ready')return false;
+    this.spotRequest={startsAt:c.startsAt,until:this.serverNow+800};
+    this.dispatch({type:'spotTap',startsAt:c.startsAt});
+    this.refresh();return true;
+  }
   reward(value:number,feedback:RepFeedback='plain'){
     this.amount+=value;
+    this.pressMiss=undefined;
     if(!this.anchor)return;
     // The label follows the authoritative result, never the predicted meter location.
     this.feedback=feedback;
     this.feedbackUntil=this.serverNow+(feedback==='edge'?2350:960);
     this.attemptError='';
   }
-  failed(objectId:number|undefined,message:string){
-    if(this.anchor?.kind==='lift'&&Number(this.anchor.id)===objectId){this.attemptError=message;this.release()}
+  failed(objectId:number|undefined,message:string,exerciseId?:number,reason?:string){
+    const {room}=this.latest();
+    const soloMatch=this.anchor?.kind==='lift'&&Number(this.anchor.id)===objectId||
+      this.anchor?.kind==='exercise'&&Number(this.anchor.id)===exerciseId;
+    const tapFailure=reason==='tapGap'||reason==='tapWindow'||reason==='tapEnergy';
+    if(soloMatch&&this.anchor?.kind==='lift')this.attemptError=message;
+    if(soloMatch||tapFailure&&!!room?.coop){
+      this.release();
+      this.pressMiss={message,since:room?.now??this.serverNow,until:this.serverNow+3800};
+    }
+  }
+  get tapEnabled(){
+    const {room,blocked}=this.latest();
+    const c=room?.coop;
+    return Boolean(room?.started&&!blocked&&(this.anchor||c&&c.kind!=='marathon'&&(c.phase==='active'||c.phase==='divine')));
+  }
+  tap(){
+    this.release();this.one(true);
   }
   start(a:Anchor,p:PlayerState){
     if(!isKit(a))return;
@@ -178,13 +215,50 @@ export class Activity {
     if(next===undefined||next<=0||next===current)return;
     this.sendWeight(id,next);this.refresh();
   }
+  private fitting(p:PlayerState,id:number,room:RoomState,plan:ReturnType<typeof weightOptions>){
+    const key=[id,plan.selected,plan.maxSelectableKg,p.energy,p.totals.reps,room.world.eventId].join(':');
+    const current=this.adviceCache, now=this.serverNow;
+    if(current?.key===key&&now<current.until)return current.advice;
+    const advice=stationAdvice(p,id,room.world,plan);
+    this.adviceCache={key,advice,until:now+450};
+    return advice;
+  }
+  rememberTraining(event:GameEvent){
+    const {room,me}=this.latest();
+    if(room&&me)this.weightHistory.record(room,me.id,event);
+  }
+  resetWeightHistory(){this.weightHistory.clear()}
+  recallWeight(){
+    const {room,me,blocked}=this.latest();
+    if(!room||!me||blocked||this.anchor?.kind!=='exercise'||this.weightPending?.changesValue||
+       room.coop&&room.coop.kind!=='marathon')return;
+    const id=Number(this.anchor.id);
+    if(weightFrozen(me,id))return;
+    const current=preview(me,id,1,room.world).weight;
+    const previous=this.weightHistory.get(id,current)?.lastKg;
+    if(previous===undefined||previous===current||
+       !weightOptions(me,id,room.world,previous).options.some(v=>v.kg===previous&&v.available))return;
+    this.sendWeight(id,previous);this.refresh();
+  }
+  suggestedWeight(weight:number){
+    const {room,me,blocked}=this.latest();
+    if(!room||!me||blocked||this.anchor?.kind!=='exercise'||this.weightPending?.changesValue||
+      !Number.isFinite(weight)||weight<=0)return;
+    const id=Number(this.anchor.id);
+    if(weightFrozen(me,id)||pressSetOf(me)?.kind==='train'&&pressSetOf(me)?.id===id)return;
+    const planned=weightOptions(me,id,room.world);
+    const advice=stationAdvice(me,id,room.world,planned);
+    if(![advice.control?.kg,advice.challenge?.kg].includes(weight)||
+      preview(me,id,1,room.world).weight===weight)return;
+    this.sendWeight(id,weight);this.refresh();
+  }
   moved(a:Anchor|null){
     if(this.anchor&&!same(a,this.anchor))this.stop();
   }
   stop(send=true){
     this.release();
     if(this.anchor&&send)this.dispatch({type:'stop'});
-    this.anchor=null;this.weightPending=undefined;this.amount=0;this.reps=0;this.feedbackUntil=0;this.attemptError='';
+    this.anchor=null;this.weightPending=undefined;this.adviceCache=undefined;this.spotRequest=undefined;this.amount=0;this.reps=0;this.feedbackUntil=0;this.attemptError='';this.pressMiss=undefined;
     if(send)this.refresh();
   }
   private one(active:boolean):number {
@@ -195,9 +269,10 @@ export class Activity {
     const c=room.coop;
     if(c?.phase==='invite'||c?.phase==='countdown'||c?.phase==='won')return 0;
     if(c&&c.kind!=='marathon'){
-      if(c.phase!=='active'&&c.phase!=='divine')return 0;
-      if(me.energy<1)return 350;
-      action={type:'rep'};cooldown=705;
+      if(!active||c.phase!=='active'&&c.phase!=='divine'||c.contestId===3&&c.baton===me.id)return 0;
+      const tap={type:'rep' as const,startsAt:c.startsAt};
+      this.dispatch(tap);
+      return 0;
     }else{
       const a=this.anchor;
       if(!a)return 0;
@@ -205,8 +280,14 @@ export class Activity {
         const exerciseId=Number(a.id);
         if(this.weightPending?.changesValue)return 0;
         const info=preview(me,exerciseId,1,room.world,!room.coop);
-        if(!info.available)return 0;
-        if(me.energy<info.energy)return 0;
+        if(!info.available||me.pendingSync?.exerciseId===exerciseId)return 0;
+        const pending=pressSetOf(me);
+        if(pressRuleOf(info)||pending?.kind==='train'&&pending.id===exerciseId){
+          if(active&&(pending?.kind==='train'&&pending.id===exerciseId||me.energy>=info.energy))
+            this.dispatch({type:'train',exerciseId,active:true});
+          return 0;
+        }
+        if(!active&&c?.kind==='marathon'||me.energy<info.energy)return 0;
         action={type:'train',exerciseId,active};
         cooldown=info.cooldown+45;
       }else{
@@ -222,7 +303,13 @@ export class Activity {
           return 0;
         }
         if(liftPower(me,item.id,room.world)<item.required)return 0;
-        if(me.energy<obj.energy)return 0;
+        const press=pressSetOf(me);
+        if(pressRuleOf(obj)||press?.kind==='lift'&&press.id===objectId){
+          if(active&&(press?.kind==='lift'&&press.id===objectId||me.energy>=obj.energy))
+            this.dispatch({type:'lift',objectId,active:true});
+          return 0;
+        }
+        if(!active&&c?.kind==='marathon'||me.energy<obj.energy)return 0;
         cooldown=obj.cooldown+45;
         action={type:'lift',objectId,active};
       }
@@ -231,7 +318,7 @@ export class Activity {
     if(dt<cooldown-45)return Math.max(50,cooldown-dt);
     this.lastPointer=performance.now();
     this.dispatch(action);
-    return cooldown;
+    return c?.kind==='marathon'?0:cooldown;
   }
   press(id:number){
     this.release();
@@ -247,7 +334,7 @@ export class Activity {
     if(id!==undefined&&this.pointer!==id)return;
     this.pointer=null;clearTimeout(this.repeatId);
   }
-  dispose(){this.stop(false);cancelAnimationFrame(this.raf);this.meter=null;this.riskClocks=[];this.raf=0}
+  dispose(){this.stop(false);this.resetWeightHistory();cancelAnimationFrame(this.raf);this.riskClocks=[];this.raf=0}
   html(room:RoomState,p:PlayerState,near:Anchor|null){
     const c=room.coop,a=this.anchor;
     const showInvite=c?.phase==='invite';
@@ -262,19 +349,32 @@ export class Activity {
       const my=c.reps[p.id]||0,other=c.reps[room.players.find(v=>v.id!==p.id)?.id||'']||0;
       const ranks=c.scores.length?standings(c):[];
       const ranking=ranks.length?'<div class="standings">'+ranks.map(row=>`<div class="line ${row.own?'sun':''}"><span>${row.place}. ${esc(row.name)}</span><b>${n(row.score)}</b></div>`).join('')+'</div>':'';
-      const correction='Жмите ЛКМ вместе или удерживайте';
-      const task=c.contestId===1?'Лучшие подъёмы '+(c.bestAttempts?.length??0)+'/3 · Жмите вместе в зелёной зоне':
-        c.contestId===3?(c.baton?(c.baton===p.id?'Ход напарника':'Ваш ход · ЛКМ'):'ЛКМ по очереди')+' · Смен: '+(c.handoffs??0):
-        c.kind==='earth'&&c.phase==='active'?'В такт: '+Math.min(3,c.sync)+' / 3 · Нажимайте ЛКМ вместе':
-        c.kind==='carry'||c.kind==='push'?'Зажмите W вдвоём и жмите ЛКМ':correction;
+
+      const moving=c.kind==='carry'||c.kind==='push';
+      const waitingTurn=c.contestId===3&&c.baton===p.id;
+      const task=c.contestId===1?'Лучшие подъёмы '+(c.bestAttempts?.length??0)+'/3. Собирайте серии вдвоём.':
+        c.contestId===3?(waitingTurn?'Ход напарника':'Ваш ход')+' · Смен: '+(c.handoffs??0):
+        c.kind==='earth'?'Завершайте свои серии. Синхронность даёт бонус, но не обязательна.':
+        moving?'Двигайтесь вдвоём. Нажимайте отдельно от движения.':'Набирайте серию своих нажатий. Вместе получается больше.';
+      const tap=coopTapOf(c), ownTap=tap.taps?.[p.id], partner=room.players.find(v=>v.id!==p.id);
+      const friendTap=tap.taps?.[partner?.id??''];
+      const miss=this.pressMiss&&this.pressMiss.until>this.serverNow?this.pressMiss.message:'';
       const summary=`<div class="line work-head"><div class="work-title"><small class="cap">${c.contestId?'Турнир':'Командный подход'}</small><b class="work-name">${esc(title)}</b></div>
         <strong class="timer-chip">${result?'Готово!':(c.contestId&&!count?'Итоги через ':'')+left+' с'}</strong></div>
-        ${meter(c.progress,'violet')}<div class="line work-info"><span>Вы: ${my} · Друг: ${other} · Цель: ${c.target} · Синхронно: ${c.sync}</span><b>${Math.round(clamp(c.progress)*100)}%</b></div>${ranking}`;
+        ${meter(c.progress,'violet')}<div class="line work-info"><span>Повторы: вы ${my} · друг ${other} · цель ${c.target}</span><b>${Math.round(clamp(c.progress)*100)}%</b></div>${ranking}`;
       if(c.kind!=='marathon'||count||result){
-        this.mode=c.contestId===1?'timing':'coop';
-        return `<section class="gu-work paired glass ${result?'is-won':count?'is-countdown':''}">${summary}
-          ${count?'<p>'+(c.kind==='carry'||c.kind==='push'?'После старта вдвоём удерживайте W и ЛКМ':c.contestId===3?'После старта жмите ЛКМ по очереди':'После старта нажимайте ЛКМ вместе')+'</p>':result?'':bar(this.mode)+'<small>'+esc(task)+'</small>'}
-          ${result?'':'<div class="row work-action">'+(count?'':hold())+btn('do:cancel','Прервать','stop','plain')+'</div>'}</section>`;
+        const press=tap.tapRule?pressSeries(tap.tapRule,ownTap,'Ваши нажатия'):
+          '<small>Кликайте отдельно. Удержание не засчитывается.</small>';
+        const others=tap.tapRule?'<div class="press-team-meta"><small class="press-partner">Серия напарника: '+n(friendTap?.count??0)+' / '+n(tap.tapRule.target)+'</small><small class="press-keys">'+kbd('ЛКМ / Пробел')+'</small></div>':'';
+        const guidance=miss?'<small class="press-message red" role="status">'+esc(miss)+'</small>':
+          tap.tapRule&&!ownTap&&!waitingTurn?'<small class="press-message">'+esc(pressRulesText(tap.tapRule))+'</small>':'';
+        const spot=!count&&!result?this.currentSpot(c,p,partner):null;
+        const help=spot?`<small id="team-spot-hint" class="press-spot-note" data-spot-hint>${esc(spotNote[spot])}</small>`:'';
+        const spotButton=spot?`<button type="button" class="gb plain spot-action" data-do="spot" data-spot-state="${spot}"
+          aria-label="Страховка · 4 энергии" aria-describedby="team-spot-hint" aria-disabled="${spot!=='ready'}" title="${esc(spotNote[spot])}"><span>Страховка · 4</span></button>`:'';
+        return `<section data-work-key="coop:${c.startsAt}" class="gu-work paired glass ${result?'is-won':count?'is-countdown':'series-work'}">${summary}
+          ${count?'<p>'+(moving?'После старта двигайтесь вдвоём; нажатия делайте отдельно.':c.contestId===3?'После старта набирайте серии по очереди.':'После старта собирайте серии отдельных нажатий.')+'</p>':result?'':press+others+'<small>'+esc(task)+'</small>'+guidance+help}
+          ${result?'':'<div class="row work-action">'+(count?'':repeatButton(waitingTurn,true,waitingTurn?'Ход друга':'Нажать'))+spotButton+btn('do:cancel','Прервать','stop','plain')+'</div>'}</section>`;
       }
     }
     const tag=invite+(c?.kind==='marathon'&&!showInvite?`<section class="gu-invite glass"><b>Марафон · ${this.timerText} с</b>${meter(c.progress)}<small>Тренируйтесь на любом снаряде</small>${btn('do:cancel','Прервать','stop','plain')}</section>`:'');
@@ -288,17 +388,18 @@ export class Activity {
         <div class="row work-action">${btn('rest:stop','Встать','right','gold',false,'E')}</div></section>`;
     }
     if(!a){
-      if(!near)return tag+`<div class="gu-hint glass">${kbd('WASD')} Движение ${kbd('ПКМ')} Камера ${kbd('E')} Действие</div>`;
+      const forward=nextHallButton(room,p);
+      const hint=(html:string)=>tag+`<div class="gu-hint glass${forward?' hall-forward-available':''}">${html}${forward}</div>`;
+      if(!near)return hint(forward?'<small>Новый зал открыт</small>':`${kbd('WASD')} Движение ${kbd('ПКМ')} Камера ${kbd('E')} Действие`);
       if(near.kind==='coop'){
         const name=LIFTABLES[Number(near.id)-1]?.name||near.label;
-        return tag+`<div class="gu-hint glass"><b>${esc(name)}</b>${btn('team','Вместе','people','slate',false,'Q')}</div>`;
+        return hint(`<b>${esc(name)}</b>${btn('team','Вместе','people','slate',false,'Q')}`);
       }
-      if(near.kind==='rest')return tag+`<div class="gu-hint glass">${btn('interact','Отдохнуть','power','gold',false,'E')}<small>Здесь возвращается энергия</small></div>`;
+      if(near.kind==='rest')return hint(`${btn('interact','Отдохнуть','power','gold',false,'E')}<small>Здесь возвращается энергия</small>`);
       const partner=near.kind==='lift';
-      return tag+`<div class="gu-hint glass">${btn('interact',near.label,partner?'gym':'right','gold',false,'E')}${partner?btn('team','Вместе','people','slate',false,'Q'):''}</div>`;
+      return hint(`${btn('interact',near.label,partner?'gym':'right','gold',false,'E')}${partner?btn('team','Вместе','people','slate',false,'Q'):''}`);
     }
     const ex=a.kind==='exercise'?EXERCISES[Number(a.id)-1]:null;
-    this.mode=ex?.mechanic||'timing';
     const item=a.kind==='lift'?LIFTABLES[Number(a.id)-1]:null;
     const info=ex?preview(p,ex.id,1,room.world,!room.coop):null;
     const object=item?objectPreview(p,item.id,room.world):null;
@@ -311,7 +412,6 @@ export class Activity {
     const running=item&&p.liftAttempt?.objectId===item.id?p.liftAttempt:null;
     const risk=object?.risk;
     if(item&&object&&(risk||running)){
-      this.mode='timing';
       const target=running?.target??risk!.target;
       const window=running?running.expiresAt-running.startedAt:risk!.windowMs;
       const gap=running?.mustTapBy;
@@ -332,16 +432,16 @@ export class Activity {
         breathHint :rest>0?'Передышка после предыдущего подъёма.':'Начните, когда готовы. Удержание не засчитывается.';
       const seconds=n(Math.ceil(left/100)/10)+' с';
       const tap=`<button type="button" class="gb gold risk-press" data-do="repeat" data-risk-tap ${locked?'disabled':''}>
-        <span>${running?'Усилие':failed?'Передышка':rest>0?'Подождите':'Пробовать'}</span>${kbd('ЛКМ')}</button>`;
-      return tag+`<section class="gu-work glass risky ${running?'is-straining':''} ${failed?'is-failed':''} ${success?'is-lifted':''}">
+        <span>${running?'Усилие':failed?'Передышка':rest>0?'Подождите':'Пробовать'}</span>${kbd('ЛКМ / Пробел')}</button>`;
+      return tag+`<section data-work-key="risk:${item.id}" class="gu-work glass risky ${running?'is-straining':''} ${failed?'is-failed':''} ${success?'is-lifted':''}">
         <div class="line work-head"><div class="work-title"><small class="cap">Рискованный подход</small><b class="work-name">${esc(item.name)}</b></div>
           <span class="work-weight"><strong>${n(object.weight)}</strong> кг</span></div>
-        <div class="line risk-facts"><small>Норма силы: ${n(item.required)} · ${n(object.energy)} энергии за успех</small></div>
+        <div class="work-body"><div class="line risk-facts"><small>Норма силы: ${n(item.required)} · ${n(object.energy)} энергии за успех</small></div>
         <div class="line risk-count-row"><b>${running?.taps??0} <small>/ ${target} нажатий</small></b><small>${running?'Время на усилие':(failed||rest>0?'До попытки':'Окно')+' · '+seconds}</small></div>
         ${meter((running?.taps??0)/target,'risk-meter')}
         ${clocks}
         ${gapWindow&&!running&&!failed&&!success?`<small class="risk-tempo">Пауза дольше ${n(gapWindow/1000)} с сорвёт подход.</small>`:''}
-        <small class="risk-hint ${failed||insufficient?'red':success?'ok':''}">${esc(hint)}</small>
+        <small class="risk-hint ${failed||insufficient?'red':success?'ok':''}">${esc(hint)}</small></div>
         <div class="row work-action">${tap}${running?'':btn('team','Вместе','people','slate',false,'Q')}${btn('stop','Завершить','stop','plain',false,'E')}</div></section>`;
     }
     const reason=info?.reason||(item?.teamOnly?'Этот снаряд поднимают вдвоём':(item&&liftPower(p,item.id,room.world)<item.required)?'Нужна мощь '+n(item.required):'');
@@ -378,19 +478,36 @@ export class Activity {
     </div>`:'';
     const cost=terms?`−${n(terms.energy)} энергии · `:'';
     const reward=terms&&'firstBonus' in terms?terms.reward+terms.firstBonus:terms?.reward||0;
-    const pending=ex&&p.pendingSync?.exerciseId===ex.id&&room.now-p.pendingSync.at<1500;
-    const late=ex?.mechanic==='rhythm'&&(!p.lastRep||room.now-p.lastRep>1450);
-    const hint=reason||(spent?breathHint:late?'Начните ритм кликом, затем ловите зелёную зону':pending?'Ждём повтор напарника':ex?moves[ex.mechanic]:'Нажимайте в зелёной зоне');
-    const pace=ownTempo&&terms?`<small class="personal-pace" title="Личный минимальный интервал между повторами">Темп · ${n(terms.cooldown/1000)} с</small>`:'';
+    const pending=ex&&p.pendingSync?.exerciseId===ex.id;
+    const serverSet=pressSetOf(p);
+    const activeSet=(ex&&serverSet?.kind==='train'&&serverSet.id===ex.id||
+      item&&serverSet?.kind==='lift'&&serverSet.id===item.id)?serverSet:undefined;
+    const rule=activeSet??pressRuleOf(terms);
+    const advice=ex&&weights&&!room.coop&&!activeSet&&!pending&&!frozen?
+      weightCoach(this.fitting(p,ex.id,room,weights),current,picking,restDestination(p,near),spent):'';
+
+    const memory=ex&&weights&&!activeSet&&!pending&&!frozen?this.weightHistory.get(ex.id,current):undefined;
+    const canRecall=!!((!c||c.kind==='marathon')&&ex&&weights&&memory&&memory.lastKg!==current&&memory.lastKg>=weights.minKg&&
+      memory.lastKg<=weights.maxSelectableKg&&weightOptions(p,ex.id,room.world,memory.lastKg).options
+        .some(v=>v.kg===memory.lastKg&&v.available));
+    const history=weightMemoryHTML(memory,canRecall,picking);
+    const manual=Boolean(rule||c?.kind==='marathon');
+    const miss=this.pressMiss&&this.pressMiss.until>this.serverNow?this.pressMiss.message:'';
+    const hint=reason||(pending?'Ваша серия готова. Ждём напарника.':spent&&!activeSet?breathHint:miss?miss:
+      activeSet?'Продолжайте отдельные нажатия.':
+      rule?pressRulesText(rule):manual?'Для марафона делайте отдельные нажатия.':
+      ex?.mechanic==='move'?'Двигайтесь и нажимайте для повтора.':'Жмите для повтора; лёгкий подход можно удерживать.');
+    const pace=ownTempo&&terms&&!rule?`<small class="personal-pace" title="Личный минимальный интервал между повторами">Темп · ${n(terms.cooldown/1000)} с</small>`:'';
     const loadNote=heavy?'<small class="effort-heavy">Тяжёлая нагрузка</small>':'';
     const feedback=this.feedbackUntil>this.serverNow?this.feedback:'plain';
     const note=feedback==='edge'?'На пределе! ':feedback==='critical'?'Крит! ':feedback==='perfect'?'Идеально! ':feedback==='sync'?'Вместе! ':'';
-    return tag+`<section class="gu-work glass ${spent&&!reason?'is-tired':''}">
+    return tag+`<section data-work-key="${a.kind}:${esc(a.id)}" class="gu-work glass ${spent&&!reason?'is-tired':''} ${rule?'series-work':''}">
       <div class="line work-head"><div class="work-title"><small class="cap">Подход</small><b class="work-name">${esc(a.label)}</b></div>
         ${ex?'':`<span class="work-weight"><strong>${n(terms?.weight??0)}</strong> кг</span>`}</div>
-      <div class="line work-meta"><small>${muscles}</small>${pace}<small>Рекорд: ${n(ex?p.totals.personal[ex.id]||0:p.record)} кг</small></div>${loads}
+      <div class="work-body"><div class="line work-meta"><small>${muscles}</small>${pace}<small>Рекорд: ${n(ex?p.totals.personal[ex.id]||0:p.record)} кг</small></div>${loads}${history}${advice}
       <div class="line work-info"><small class="work-price">${cost}+${n(Math.round(reward))} монет ${loadNote}</small><span class="work-count">Серия ×${p.combo} · ${this.reps} повт.</span></div>
-      ${bar(this.mode)}<div class="line work-status"><small class="${reason||spent?'red':'sky'}">${esc(hint)}</small><strong class="earn-total ${feedback}">${note}+${n(this.amount)}</strong></div>
-      <div class="row work-action">${reason?'':hold(picking||spent)}${item?btn('team','Вместе','people','slate',false,'Q'):''}${btn('stop','Завершить','stop','plain',false,'E')}</div></section>`;
+
+      ${rule&&!pending?pressSeries(rule,activeSet):''}<div class="line work-status"><small ${miss?'role="status"':''} class="${reason||spent||miss?'red':'sky'}">${esc(hint)}</small><strong class="earn-total ${feedback}">${note}+${n(this.amount)}</strong></div></div>
+      <div class="row work-action">${reason?'':repeatButton(picking||Boolean(pending)||spent&&!activeSet,manual,pending?'Ждём друга':rule?(activeSet?'Нажать':'Начать нажатием'):manual?'Нажать':'Повтор')}${item?btn('team','Вместе','people','slate',false,'Q'):''}${btn('stop','Завершить','stop','plain',false,'E')}</div></section>`;
   }
 }

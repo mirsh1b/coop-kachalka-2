@@ -56,7 +56,13 @@ test('Общий допуск в двух клиентах, но тяжёлый 
     await page.keyboard.press('KeyE');
     await expect(station.getByText('Тяжёлая нагрузка')).toBeVisible();
     const before=await page.locator('.gu-energy .energy-meta strong').innerText();
-    await page.mouse.click(658,305);
+    const presses=plan.pressRule;
+    expect(presses?.target).toBeGreaterThan(1);
+    for(let i=0;i<presses!.target;i++){
+      if(i)await sleep(Math.max(180,presses!.minGapMs+45));
+      await page.mouse.click(658,305);
+      if(i===0)await expect(page.locator('.gu-energy .energy-meta strong')).toHaveText(before);
+    }
     await expect(station).toHaveClass(/is-tired/);
     await expect(station.locator('.work-status small')).toContainText('Не хватает энергии');
     await expect(page.locator('.energy-rest-guide')).toContainText('Зона отдыха');

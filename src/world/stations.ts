@@ -9,6 +9,8 @@ const pine=0x9d5031, leather=0xb53f45
 /** The two actual supports and the shared pose read the same datum. */
 export const teamLaneHalf=1.095
 export const teamBarHalf=teamLaneHalf+1.175
+// Display and metal bracket share one surveyed mount at the outer edge of the pad.
+export const dipDial={x:.15,y:.713,z:.714,yaw:.18} as const
 export const padColors:Record<Anchor['kind'],number> = {
   exercise:0x28c5ed,lift:0xb889ff,coop:gold,rest:mint,shop:0xff7a52,
   portal:mint,gym:0xffa942,quest:0xffde76,contest:gold,pet:0xff8eb1,cardio:0x92e4b7
@@ -98,8 +100,16 @@ export function machine(m:Form,id:number,dynamicLoad=false) {
       m.rod([-.92,2.24,0],[.92,2.24,0],.042,chrome)
       for(const x of [-.41,.41])m.rod([x-.152,2.24,0],[x+.152,2.24,0],.048,red)
     } else for(const x of [-.38,.38]) {
-      for(const z of [-.58,.58])m.cyl(x,.64,z,.043,1.28,graphite).box(x,.05,z,.39,.1,.125,ink)
-      m.rod([x,1.28,-.72],[x,1.28,.72],.049,chrome)
+      // A dip grip only needs the central straight section. Lower the
+      // unused ends so the near rail no longer hides the other hand.
+      for(const side of [-1,1]){
+        const foot=side*.58
+        m.cyl(x,.465,foot,.045,.93,graphite)
+        m.box(x,.05,foot,.39,.1,.125,ink)
+        m.rod([x,.93,foot],[x,1.280,side*.272],.043,graphite,8)
+        m.rod([x,1.280,side*.174],[x,1.280,side*.282],.049,chrome,8)
+      }
+      m.rod([x,1.280,-.174],[x,1.280,.174],.049,0x404b52,8)
     }
   } else if(id===10) {
     m.box(0,.061,0,.976,.12,1.778,graphite).box(0,.13,0,.713,.02,1.721,ink)
@@ -170,7 +180,16 @@ function cardioPad(m:Form,glow:Form,slot:number){
 
 function feature(m:Form,glow:Form,a:Anchor,c:Tint) {
   switch(a.kind) {
-    case 'exercise':machine(m,+a.id,true); break
+    case 'exercise':{
+      machine(m,+a.id,true)
+      if(a.id==='9'){
+        const {x,y,z,yaw}=dipDial,seat=y-.102
+        m.box(.38,seat,.58,.103,.057,.105,graphite)
+        m.rod([.409,seat,.597],[x,seat,z],.021,graphite,8)
+        m.box(x,seat,z,.242,.025,.051,graphite,yaw)
+      }
+      break
+    }
     case 'cardio': for(let i=0;i<2;i++){
       const x=cardioBeltX(i),z=cardioBeltZ(i),yaw=cardioBeltYaw(i)
       glow.at(x,0,z,g=>m.at(x,0,z,b=>cardioPad(b,g,i),yaw),yaw)

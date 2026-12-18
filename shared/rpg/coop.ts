@@ -1,9 +1,11 @@
 import type {RoomState,PlayerState} from '../types'
-import type {CoopActionState as Session, CoopKind, GameAction,GameEvent,ActionResult} from './types'
+import type {CoopActionState as Session, CoopKind, GameAction,GameEvent,ActionResult,TapRule} from './types'
 import {ZONES,LIFTABLES} from './catalog'
 import {CONTESTS,LEAGUES,leagueIndex} from './content'
-import {accepted,award,checkQuests,friend,grow,notAllowed,other,syncWindow} from './reward'
-import {clamp,fmt,safeAmount,effort} from './state'
+import {accepted,award,checkQuests,friend,grow,near,notAllowed,other,syncWindow} from './reward'
+import {clamp,fmt,safeAmount} from './state'
+import {addTap,expiredTap,playableTapRule,tapFeedback} from './minigames'
+import {coopTapRule} from './hardcore-tuning'
 import {liftPower,modifiers,teamPower,teamPrize} from './formulas'
 import {playerTitle} from './quests'
 
@@ -20,6 +22,13 @@ export function cooperativeRequirement(room:RoomState,objectId:number):string {
   return ''
 }
 
+function requiredRatio(room:RoomState,c:Session){
+  const item=LIFTABLES[c.objectId-1],z=ZONES[(c.zone||room.world.unlocked)-1]
+  return teamPower(room)/Math.max(1,item?.required??z.required)
+}
+function ruleFor(room:RoomState,c:Session):TapRule {
+  return playableTapRule(coopTapRule(c.kind,c.contestId,c.zone||room.world.unlocked,requiredRatio(room,c),c.objectId))
+}
 const duration=(c:Session)=>c.contestId?(c.contestId===2?60000:25000):c.kind==='marathon'?60000:90000
 const title=(c:Session)=>c.contestId?CONTESTS[c.contestId-1].name:c.objectId?LIFTABLES[c.objectId-1].name:
   c.kind==='marathon'?'Командный марафон':'Толкание платформы'
@@ -45,8 +54,9 @@ function invite(room:RoomState,p:PlayerState,action:GameAction,now:number) {
   const c:Session={
     kind,phase:'invite',objectId,hostId:p.id,zone:p.zone,startsAt:0,expiresAt:now+45000,
     progress:0,target,sync:0,reps:{[p.id]:0,[partner.id]:0},lastRep:{[p.id]:0,[partner.id]:0},
-    contestId,scores:[],origins:{}
+    contestId,scores:[],origins:{},taps:{},repQuality:{},syncConsumed:{}
   }
+  if(kind!=='marathon')c.tapRule=ruleFor(room,c)
   if(contestId===1)c.bestAttempts=[]
   if(contestId===3)c.handoffs=0
   room.coop=c
@@ -63,6 +73,7 @@ function accept(room:RoomState,p:PlayerState,now:number){
   }
   for(const v of room.players)c.origins[v.id]={x:v.pos.x,z:v.pos.z}
   c.phase='countdown'; c.startsAt=now+3000; c.expiresAt=c.startsAt+duration(c)
+  if(c.kind!=='marathon')c.tapRule=ruleFor(room,c)
   return accepted({type:'coop',message:title(c)+' • приготовьтесь!',objectId:c.objectId})
 }
 
@@ -70,7 +81,7 @@ function finish(room:RoomState,c:Session,now:number,events:GameEvent[]){
   if(c.phase==='won'||room.players.length!==2||!room.players.every(v=>v.online&&c.reps[v.id]>0))return
   const w=room.world,item=LIFTABLES[c.objectId-1],z=ZONES[(c.zone||w.unlocked)-1]
   const first=!!item?.teamOnly&&!w.completed.includes(z.id)
-  c.phase='won';c.progress=1;c.expiresAt=now+(c.kind==='earth'?8000:3200)
+  c.phase='won';c.progress=1;c.expiresAt=now+(c.kind==='earth'?8000:3200);c.taps={}
   if(first){
     w.completed.push(z.id)
     if(z.id<12){
@@ -120,9 +131,9 @@ function route(room:RoomState,c:Session) {
   return {distance,close}
 }
 
-/** A relay needs alternating inputs, not merely two large totals. The weight contest retains
- * only the three heaviest paired attempts, so spamming a button cannot replace good timing. */
-function recordAttempt(room:RoomState,c:Session,p:PlayerState,partner:PlayerState,now:number,synced:boolean){
+/** The relay alternates completed sets, not packets. The weight contest banks
+ * three real paired efforts; a steadily faster set can add weight, never replace a partner. */
+function recordAttempt(room:RoomState,c:Session,p:PlayerState,partner:PlayerState,synced:boolean){
   if(c.contestId===3){
     if(c.baton===partner.id)c.handoffs=(c.handoffs??0)+1
     c.baton=p.id
@@ -130,8 +141,8 @@ function recordAttempt(room:RoomState,c:Session,p:PlayerState,partner:PlayerStat
   if(c.contestId!==1||c.reps[p.id]>c.reps[partner.id])return
   const z=ZONES[(c.zone||room.world.unlocked)-1]
   const strength=clamp(teamPower(room)/z.required,.5,1.3)
-  const timing=effort(now)
-  const weight=.65+.35*strength+(synced?.19:0)+(timing>=.35&&timing<=.65?.06:0)
+  const quality=((c.repQuality?.[p.id]??0)+(c.repQuality?.[partner.id]??0))*.5
+  const weight=.72+.28*strength+(synced?.10:0)+quality*.12
   c.bestAttempts=[...(c.bestAttempts??[]),Math.round(100*weight)].sort((a,b)=>b-a).slice(0,3)
 }
 
@@ -159,10 +170,13 @@ function contestProgress(room:RoomState,c:Session,now:number,events:GameEvent[])
   if(fraction<1)return
   const arrived=distance>=1&&close
   const complete=c.contestId!==1||c.bestAttempts?.length===3
-  if(arrived&&complete&&both>0&&c.scores[0]>Math.max(...rivals))finish(room,c,now,events)
+  const each=c.contestId===1?3:c.contestId===3?Math.floor(c.target*.5):Math.ceil(c.target*.60)
+  if(arrived&&complete&&both>=each&&c.scores[0]>Math.max(...rivals))finish(room,c,now,events)
   else{
-    const reason=arrived?'не хватило очков, попробуйте ещё раз':'вдвоём доведите груз до финиша'
-    events.push({type:'coop',message:LEAGUES[league]+' лига • '+reason})
+    const reason=!arrived?'вдвоём доведите груз до финиша':
+      both<each?'каждому не хватило повторов ('+Math.min(both,each)+' / '+each+')':'не хватило очков, попробуйте ещё раз'
+    events.push({type:'coop',message:LEAGUES[league]+' лига • '+reason,
+      retryContest:{id:c.contestId,zone:c.zone,attempt:c.startsAt}})
     room.coop=null
   }
 }
@@ -175,6 +189,14 @@ export function advanceCoop(room:RoomState,now:number,events:GameEvent[]){
     room.coop=null;return
   }
   if(c.phase==='countdown'&&now>=c.startsAt)c.phase='active'
+  if((c.phase==='active'||c.phase==='divine')&&now<c.expiresAt&&c.taps){
+    for(const p of room.players){
+      const pending=c.taps[p.id],reason=pending&&expiredTap(pending,now)
+      if(!reason)continue
+      delete c.taps[p.id]
+      events.push(tapFeedback(reason,p.id,c.objectId?{objectId:c.objectId}:{}))
+    }
+  }
   if(c.contestId&&c.phase==='active'){contestProgress(room,c,now,events);return}
   if(now>=c.expiresAt){room.coop=null;events.push({type:'coop',message:'Время вышло • попробуйте ещё раз'});return}
   if(c.phase==='invite'||c.phase==='countdown')return
@@ -183,15 +205,17 @@ export function advanceCoop(room:RoomState,now:number,events:GameEvent[]){
   const paired=Math.min(left,right)
   const groupBonus=(modifiers(a,room.world,now)('coop')+modifiers(b,room.world,now)('coop'))*.25
   const strength=clamp(teamPower(room)/Math.max(1,LIFTABLES[c.objectId-1]?.required??ZONES[(c.zone||room.world.unlocked)-1].required),1,1.6)
-  const reps=(paired+c.sync*ratio)*(1+groupBonus+.18*(strength-1))/c.target
+  const reps=(paired+Math.min(c.sync,paired)*ratio)*(1+groupBonus+.18*(strength-1))/c.target
+  const minimum=Math.max(1,Math.ceil(c.target*.74))
   if(c.kind==='carry'||c.kind==='push'){
     const {distance,close}=route(room,c)
-    c.progress=.5*Math.min(1,reps)+.5*distance
-    if(reps>=1&&distance>=1&&close)finish(room,c,now,events)
+    c.progress=.62*Math.min(1,reps)+.38*distance*Math.min(1,reps*2)
+    if(reps>=1&&paired>=minimum&&distance>=1&&close)finish(room,c,now,events)
+    else c.progress=Math.min(.99,c.progress)
     return
   }
   if(c.kind==='earth'&&c.phase==='active'){
-    if(reps<.5||c.sync<3){c.progress=Math.min(.49,reps);return}
+    if(reps<.5||paired<Math.ceil(c.target*.5)){c.progress=Math.min(.49,reps);return}
     c.phase='divine';room.world.divineSync=true; room.world.unionUntil=now+24000
     // A long off-beat start must not consume the transformation and victory in one tick.
     // Count fresh pairs rather than waiting on an artificial animation timer.
@@ -203,36 +227,83 @@ export function advanceCoop(room:RoomState,now:number,events:GameEvent[]){
     const fresh=paired-(c.divineStartPairs??0)
     c.progress=clamp(.5+(reps-.5)*1.3,.5,Math.min(1,.5+.125*fresh))
   }else c.progress=Math.min(1,reps)
-  if(c.progress>=1&&paired>0)finish(room,c,now,events)
+  if(c.progress>=1&&paired>=minimum)finish(room,c,now,events)
+  else c.progress=Math.min(.99,c.progress)
 }
 
-export function coopRep(room:RoomState,p:PlayerState,now:number,fromExercise=false):ActionResult {
+export function coopRep(room:RoomState,p:PlayerState,now:number,fromExercise=false,attemptStart?:number):ActionResult {
   const c=room.coop,partner=other(room,p)
   if(!c||!partner?.online||partner.zone!==p.zone||c.phase==='won'||c.phase==='invite')return notAllowed('Сначала подтвердите совместное действие')
+  if(!fromExercise&&attemptStart!==c.startsAt)return notAllowed('Попытка уже сменилась. Начните новую серию')
   if(now<c.startsAt||now>=c.expiresAt)return notAllowed('Подождите отсчёта')
   if(c.kind==='marathon'&&!fromExercise)return notAllowed('Повторяйте на любом тренажёре')
-  if(c.lastRep[p.id]&&now-c.lastRep[p.id]<650)return notAllowed('Дождитесь следующего повторения')
-  const cost=fromExercise?0:Math.max(0,2*(1-modifiers(p,room.world,now)('endurance')))
-  if(p.energy<cost)return notAllowed('Восстановите энергию')
+  if(c.contestId===3&&c.baton===p.id)return accepted()
+  if(c.lastRep[p.id]&&now-c.lastRep[p.id]<650)return accepted()
+  const cost=fromExercise||room.world.eventId===6?0:Math.max(0,2*(1-modifiers(p,room.world,now)('endurance')))
+  const taps=c.taps??(c.taps={})
+  if(p.energy<cost){
+    if(taps[p.id]){
+      delete taps[p.id]
+      return accepted(tapFeedback('tapEnergy',p.id,c.objectId?{objectId:c.objectId}:{}))
+    }
+    return notAllowed('Восстановите энергию')
+  }
   if(c.phase==='countdown')c.phase='active'
+  let quality=0
+  if(!fromExercise){
+    const rule=c.tapRule??(c.tapRule=ruleFor(room,c))
+    const next=addTap(taps[p.id],rule,now)
+    if(next.state==='fast')return accepted()
+    if(next.state==='failed'){
+      delete taps[p.id]
+      return accepted(tapFeedback(next.reason,p.id,c.objectId?{objectId:c.objectId}:{}))
+    }
+    if(next.state==='partial'){taps[p.id]=next.progress;return accepted()}
+    quality=next.quality
+    delete taps[p.id]
+  }
   const events:GameEvent[]=[]
   const beforeSync=c.sync
+  const consumed=c.syncConsumed??(c.syncConsumed={})
+  const qualities=c.repQuality??(c.repQuality={})
+  qualities[p.id]=quality
   c.reps[p.id]++; c.lastRep[p.id]=now
-  // Match by unused timestamps, not equal packet counts. A dropped or delayed input must not
-  // permanently block the final transformation while two players are still lifting together.
-  if(c.lastRep[partner.id]>partner.lastSync && now-c.lastRep[partner.id]<=syncWindow(p,partner,room.world)){
+  // Completed reps can line up for a bonus. No event/phase requires exact timing,
+  // and a partner's already-consumed rep cannot be reused.
+  if(c.lastRep[partner.id]>(consumed[partner.id]??0) && now-c.lastRep[partner.id]<=syncWindow(p,partner,room.world)){
     c.sync++
-    p.lastSync=now
-    partner.lastSync=c.lastRep[partner.id]
+    consumed[p.id]=now;consumed[partner.id]=c.lastRep[partner.id]
+    p.lastSync=now;partner.lastSync=c.lastRep[partner.id]
     if(!fromExercise){p.totals.sync++;partner.totals.sync++}
   }
-  if(c.contestId)recordAttempt(room,c,p,partner,now,c.sync>beforeSync)
+  if(c.contestId)recordAttempt(room,c,p,partner,c.sync>beforeSync)
   if(!fromExercise){
     p.energy-=cost; p.lastRep=now; p.lastActivity=now; p.lastObject=c.objectId; p.lastExercise=0
   }
   advanceCoop(room,now,events)
   return accepted(...events)
 }
+/** One deliberate spot per athlete. It protects an ongoing, already active
+ * teammate's pause deadline, never earns a click or extends the whole round. */
+function spotPartnerTap(room:RoomState,p:PlayerState,expected:number,now:number):ActionResult {
+  const c=room.coop,v=other(room,p)
+  if(!c||!v||!near(p,v)||c.startsAt!==expected||c.kind==='marathon'||
+      (c.phase!=='active'&&c.phase!=='divine')||now<c.startsAt||now>=c.expiresAt)
+    return notAllowed('Страховка доступна только рядом с другом в текущей попытке')
+  if(c.spottedBy?.[p.id])return notAllowed('Вы уже страховали друга в этой попытке')
+  if(!c.reps[p.id])return notAllowed('Сначала завершите свой повтор')
+  const tap=c.taps?.[v.id]
+  if(!tap||tap.count<2||expiredTap(tap,now)||now-tap.lastTapAt<220)
+    return notAllowed('Страховка доступна во время паузы в начатой серии друга')
+  const grace=Math.min(250,tap.expiresAt-tap.mustTapBy,c.expiresAt-tap.mustTapBy)
+  if(grace<=0)return notAllowed('Общий срок серии не продлевается')
+  if(p.energy<4)return notAllowed('Для страховки нужно 4 энергии')
+  p.energy-=4
+  ;(c.spottedBy??(c.spottedBy={}))[p.id]=true
+  tap.mustTapBy+=grace
+  return accepted({type:'coop',message:'Страховка • ещё '+grace+' мс до срыва серии'})
+}
+
 export function cooperate(room:RoomState,p:PlayerState,action:GameAction,now:number):ActionResult {
   switch(action.type){
     case 'cancel':
@@ -240,7 +311,8 @@ export function cooperate(room:RoomState,p:PlayerState,action:GameAction,now:num
       room.coop=null
       return accepted({type:'coop',message:'Совместное действие отменено'})
     case 'accept':return accept(room,p,now)
-    case 'rep':return coopRep(room,p,now)
+    case 'rep':return coopRep(room,p,now,false,action.startsAt)
+    case 'spotTap':return spotPartnerTap(room,p,action.startsAt,now)
     default:return invite(room,p,action,now)
   }
 }

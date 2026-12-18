@@ -37,6 +37,14 @@ export interface CareerStats {
   bestCombo:number; coopLifts:number; crits:number; perfect:number; records:number; contests:number
   exercises:Record<number,number>; objects:Record<number,number>; personal:Record<number,number>
 }
+/** Server-clock only, generated from the chosen weight or team mode. */
+export interface TapRule { target:number;windowMs:number;minGapMs:number;maxGapMs:number }
+export interface TapProgress { count:number;startedAt:number;expiresAt:number;lastTapAt:number;creditAt:number;mustTapBy:number }
+export interface PressSet extends TapRule,TapProgress {
+  kind:'train'|'lift';id:number;load?:1|2|3;lockOwned?:boolean
+}
+export type TapFailure='tapGap'|'tapWindow'|'tapEnergy'
+
 export interface CardioSession {
   startedAt:number;expiresAt:number;activeUntil:number;lastTapAt:number;taps:number
   x:number;z:number;interrupted?:true
@@ -52,6 +60,9 @@ export interface RpgPlayer {
   /** Server-clock only. Absent in older saves; a new session never resumes a partial effort. */
   liftAttempt?: {objectId:number;taps:number;target:number;startedAt:number;expiresAt:number;lastTapAt:number;creditAt?:number;maxGapMs?:number;mustTapBy?:number}|null
   liftRetryAt?: number
+  /** Partial ordinary heavy work is not career progress; never resume it across connections. */
+  pressSet?:PressSet|null
+  manualStreak?:number
   /** Persisted deadline for delayed passive recovery. Old saves omit it. */
   exertionUntil?: number
   /** Selected kilograms persist per station family; transient use and lock clear on stop/reconnect. */
@@ -63,7 +74,7 @@ export interface RpgPlayer {
   /** Optional aid to an already active rest; the timestamp never refills energy by itself. */
   restAssistUntil?: number
   restAssistFrom?: number
-  pendingSync:{exerciseId:number;load:1|2|3;active:boolean;at:number;x:number;z:number}|null
+  pendingSync:{exerciseId:number;load:1|2|3;active:boolean;at:number;x:number;z:number;quality?:number}|null
   lastRep:number; lastExercise:number; lastLoad:number; lastObject:number; lastActivity:number
   abilityUntil:number; abilityReady:number; supportReady:number; boostedUntil:number; lastSync:number
 }
@@ -85,6 +96,10 @@ export interface CoopActionState {
   /** Ephemeral tournament details; bestAttempts uses the same score units as scores[]. */
   bestAttempts?:number[]; handoffs?:number; baton?:string
   divineStartPairs?:number
+  /** Ephemeral press series, separate from the completed reps/payments ledger. */
+  tapRule?:TapRule; taps?:Record<string,TapProgress>
+  repQuality?:Record<string,number>; syncConsumed?:Record<string,number>
+  spottedBy?:Record<string,true>
 }
 export type GameAction =
   | {type:'train'; exerciseId:number; load?:1|2|3; active?:boolean}
@@ -93,7 +108,9 @@ export type GameAction =
   | {type:'cardioStart'|'cardioStep'|'cardioStop'}
   | {type:'strain'; objectId:number}
   | {type:'invite'; objectId:number}
-  | {type:'accept'|'cancel'|'rep'|'stop'|'assist'|'share'|'boost'|'ability'|'union'|'teleport'|'rest'|'marathon'|'push'|'resetTalents'|'upgradeGym'|'prestige'|'cancelPrestige'}
+  | {type:'rep';startsAt?:number}
+  | {type:'spotTap';startsAt:number}
+  | {type:'accept'|'cancel'|'stop'|'assist'|'share'|'boost'|'ability'|'union'|'teleport'|'rest'|'marathon'|'push'|'resetTalents'|'upgradeGym'|'prestige'|'cancelPrestige'}
   | {type:'travel'; zone:number}
   | {type:'buy'|'equip'|'sell'|'unequip'; itemId:string}
   | {type:'talent'; talentId:string}
@@ -105,5 +122,8 @@ export interface GameEvent {
   type:'train'|'lift'|'level'|'reward'|'rest'|'cardio'|'buy'|'equip'|'record'|'quest'|'achievement'|'coop'|'unlock'|'victory'|'event'|'ability'|'travel'|'prestige'|'error'
   playerId?:string; message:string; money?:number; xp?:number; critical?:boolean; perfect?:boolean
   exerciseId?:number; objectId?:number; zone?:number; amount?:number; itemId?:string
+  reason?:TapFailure
+  /** A timed tournament actually ended without rewards. UI only, never persisted. */
+  retryContest?:{id:number;zone:number;attempt:number}
 }
 export interface ActionResult {ok:boolean; message?:string; events:GameEvent[]}

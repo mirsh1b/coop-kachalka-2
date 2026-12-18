@@ -1,7 +1,13 @@
 import { Color, Quaternion, Vector3 } from 'three'
 import type { Appearance, EquipmentSlot } from '../../shared/types'
 import { Shapes } from './shapes'
-import { Pose, joint, type Cue } from './pose'
+import { Pose, joint, neutral, type Cue } from './pose'
+import { posePullup, pullupMountApproach, pullupRail, pullupRailInActor } from './pull-up'
+import { PullupDismount } from './pullup-dismount'
+import { StepSupport } from './step-support'
+import { lowerTouchdownFeet, plantTouchdown, VisualTouchdown } from './visual-touchdown'
+import { fitDeadliftBar } from './deadlift-bar'
+import { fitSharedBarPose } from './shared-bar-fit'
 import { ease } from './movement'
 import {presentYuliaFace} from './feminine'
 import {YuliaHair} from './yulia-hair'
@@ -18,6 +24,7 @@ const elbow=new Vector3(),knee=new Vector3(), foreAxis=new Vector3()
 const phalanxA=new Vector3(),phalanxB=new Vector3()
 const shade=new Color(), wristDirection=new Quaternion(), down=new Vector3(0,-1,0), wristAxis=new Vector3()
 const tint=(c:string,f:number)=>shade.set(c).multiplyScalar(f)
+const standingCue=neutral()
 const plasma=new Color(.34,2.4,4.2),solar=new Color(4.5,2.12,.35)
 
 function face(g:Shapes,look:Appearance,t:number,effort:boolean,level:number,strain:number,mood:string,hat?:string,hatStyle?:Outfit['hatStyle']){
@@ -168,7 +175,7 @@ function hands(g:Shapes,c:string,s:number,r:number,cue:Cue,axis:Vector3){
   // near edge rather than drawing a sphere (mostly inside the held object).
   if(!free&&!floor&&(ex>0||cue.relay||cue.coop>=0||cue.lift>0)){
     const vertical=ex===1||ex===3||!!cue.relay||(cue.lift>0&&cue.lift<=2)
-    const radius=ex===1?.049:cue.relay?.032:.027
+    const radius=ex===8?pullupRail.sleeveRadius:ex===1?.049:cue.relay?.032:.027
     const parallel=ex===9||ex===11||ex===16
     if(parallel)g.push(0,0,0,0,s*Math.PI*.5)
     if(vertical){
@@ -226,15 +233,28 @@ export class Avatar {
   readonly pose=new Pose()
   readonly handTilt=[0,0]
   private goal=new Pose()
+  private approach=new Pose()
+  private railLocal=new Vector3()
+  private pullupMount=0
+  private readonly dismount=new PullupDismount()
+  get pullupReady(){return this.pullupMount===1}
+  get pullupDismounting(){return this.dismount.active}
   private growth={...novice}
   /** Added standing metres; root is unscaled and both feet still use the motor floor. */
   stature=0
   torsoRise=0
   private initial=true
+  private readonly stepSupport=new StepSupport()
+  private readonly touchdown=new VisualTouchdown()
   private hairstyle?:YuliaHair
 
   draw(dt:number,time:number,cue:Cue,look:Appearance,build:Build=novice,gear:Outfit={},level=0,profile:Physique={progress:Math.max(1,level)}){
     const g=this.shapes,p=this.pose
+    this.stepSupport.restore(p.feet)
+    if(!cue.exercise&&!cue.lift&&cue.coop<0&&!cue.rest){
+      const anim=this.touchdown.update(cue.anim,this.root.position.y,dt)
+      if(anim!==cue.anim)cue={...cue,anim}
+    }else this.touchdown.reset()
     const blend=this.initial?1:ease(3.35,Math.min(.10,dt)),size=this.growth
     size.arms+=(build.arms-size.arms)*blend
     size.chest+=(build.chest-size.chest)*blend
@@ -260,6 +280,7 @@ export class Avatar {
     const reach=torso+.032+bicep*.66
     const stance=(female?.102:.092)+legs*.084+factor*.041+dress*.014*legs
     this.goal.set(time,cue,reach,stance)
+    if(this.touchdown.extend>0)lowerTouchdownFeet(this.goal,this.touchdown.extend)
     const intent=this.goal,exId=cue.exercise
     const sit=Math.min(1,Math.max(0,cue.rest||0))
     let extend=Math.max(0,Math.min(1,(intent.hip.y-.31)/.53))
@@ -304,7 +325,43 @@ export class Avatar {
       intent.roll+=.016*Math.sin(cue.stride)
       intent.twist-=.033*Math.sin(cue.stride)
     }
+    const barPull=exId===8&&cue.coop<0&&!cue.lift
+    if(barPull){
+      this.dismount.cancel()
+      const rail=cue.pullupRail, yaw=this.root.rotation.y
+      const angle=rail?Math.atan2(Math.sin(rail.yaw-yaw),Math.cos(rail.yaw-yaw)):0
+      const target=rail?pullupRailInActor(this.railLocal,rail,this.root.position,yaw):this.railLocal.set(0,pullupRail.height,0)
+      const aim=pullupMountApproach(Math.hypot(target.x,target.z),angle)
+      this.pullupMount+=(aim-this.pullupMount)*ease(15,dt)
+      if(!rail||aim===1&&this.pullupMount>.991)this.pullupMount=1
+      posePullup(intent,{shoulderX:reach-.021-.05*bicep,torsoRise:bodyRise,headScale,
+        chinBase:.205,armLength:2*(.315+extra*.177),legLength:2*(.387+legRise*.50),
+        stance,statureFactor:factor},cue.phase,target,angle)
+      if(!this.pullupReady){
+        this.approach.set(time,standingCue,reach,stance)
+        this.approach.hip.y+=legRise
+        for(const hand of this.approach.hands)hand.y+=legRise+bodyRise*.60
+        intent.mix(this.approach,1-this.pullupMount)
+      }
+    }else{
+      const stand=exId===0&&!cue.lift&&cue.coop<0&&!sit&&(cue.anim==='idle'||cue.anim==='tired')
+      if(stand){
+        if(this.pullupReady)this.dismount.begin(p,intent.hip.y)
+        this.dismount.apply(intent,dt)
+      }else this.dismount.cancel()
+      this.pullupMount=0
+    }
     p.blend(this.goal,this.initial?1:dt)
+    if(this.touchdown.planted)plantTouchdown(p,this.root.position.y,stance,2*(.387+legRise*.50))
+    if(exId===18)fitSharedBarPose(p,reach-.021-.05*bicep,.506+bodyRise*.855,2*(.315+extra*.177))
+    if(this.dismount.planted){
+      for(let i=0;i<2;i++)p.feet[i].copy(intent.feet[i])
+    }
+    if(barPull&&this.pullupReady){
+      // Blend the torso and knees, but keep both hand contact points on the
+      // actual world-space rail, including during remote position smoothing.
+      for(let i=0;i<2;i++)p.hands[i].copy(intent.hands[i])
+    }
     this.initial=false
     const skin=look.skin, top=gear.shirt||look.shirt,shorts=gear.shorts||dark
     const footwear=gear.shoes||look.shoes
@@ -352,11 +409,16 @@ export class Avatar {
       face(g,look,time,exerting,level,strain,cue.anim,gear.head,gear.hatStyle)
     }
     g.pop();g.pop();g.pop()
+    if(standingFree&&!sit&&!this.dismount.active){
+      this.stepSupport.update(p.feet,this.root.position,this.root.rotation.y,cue.anim,cue.stride,dt,extra,p.hips,2*(.387+legRise*.50))
+    }else this.stepSupport.clear()
+    if(cue.exercise===6)fitDeadliftBar(p.shoulders,p.hands,2*(.315+extra*.177))
     for(let i=0;i<2;i++){
       const s=i?1:-1, hip=p.hips[i],foot=p.feet[i],arm=p.shoulders[i],palm=p.hands[i]
       const anchoredFoot=bench||plank||seat||overhead
       const legLength=.387+legRise*(seat?.38:.50)
-      joint(knee,hip,foot,legLength,s*(anchoredFoot?.27:.16),plank?-1:1,overhead?.59:1)
+      const tucked=barPull||this.dismount.active
+      joint(knee,hip,foot,legLength,s*(tucked?.11:anchoredFoot?.27:.16),plank?-1:tucked?.39:1,tucked?1.30:overhead?.59:1)
       g.chain(skin,i,hip,knee,foot,thigh,strain,legs)
       g.limb(white,knee,foot,thigh*.732*(1-.23*legs),.855,.30)
       g.limb(top,knee,foot,thigh*.752*(1-.20*legs),.733,.040)
@@ -368,8 +430,8 @@ export class Avatar {
       const pressing=cue.exercise===4||cue.exercise===17||cue.exercise===7
       const limbLength=.315+extra*.177
       const fixedGrip=!handsFree||sit>.8
-      const elbowSpan=cue.anim==='flex'?2.15:pressing?1.31:fixedGrip?.59:.31
-      joint(elbow,arm,palm,limbLength,s*elbowSpan,-1,pressing?.32:fixedGrip?-.82:-1)
+      const elbowSpan=cue.anim==='flex'?2.15:pressing?1.31:barPull?.64:fixedGrip?.59:.31
+      joint(elbow,arm,palm,limbLength,s*elbowSpan,-1,pressing?.32:barPull?-.19:fixedGrip?-.82:-1)
       g.chain(skin,i+2,arm,elbow,palm,bicep,strain,arms)
       g.limb(gear.gloves||top,elbow,palm,bicep*.62*(1-.22*arms),.84,.12)
       g.limb(white,elbow,palm,bicep*.635*(1-.21*arms),.815,.025)

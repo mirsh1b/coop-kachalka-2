@@ -190,6 +190,8 @@ body{background:#090f21}
 .gu-invite p{overflow-wrap:anywhere}
 .gu-active>.gu-hint,.gu-work,.gu-invite{position:absolute;padding:.7em 1em;pointer-events:auto}
 .gu-active>.gu-hint{white-space:nowrap;bottom:1.4em}
+#ui .gu-active>.gu-hint.hall-forward-available{flex-wrap:wrap}
+#ui .gu-active>.gu-hint .hall-forward{min-height:44px;flex:none;white-space:nowrap;touch-action:manipulation}
 .gu-work{bottom:1.1em;left:50%;transform:translateX(-50%);width:min(39em,45vw);display:grid;gap:.45em;padding:1.05em}
 .gu-hud.cooperating :is(.gu-goal,.gu-quick){display:none}
 .gu-work.paired{bottom:1.1em;left:auto;right:1.1em;transform:none;width:min(30em,37vw);padding:.92em 1em;gap:.45em}

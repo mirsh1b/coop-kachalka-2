@@ -2,9 +2,12 @@ import * as T from 'three'
 import type {Anchor,GameSettings,RoomState} from '../../shared/types/index'
 import {Form, TAU, disposeObject, chrome, gold, ink, white, graphite} from './art'
 import {arena, lettering, type Stage} from './architecture'
-import {makeLift} from './lift'
+import {stationCargo} from './cargo-mount'
+import {cargoBay,cargoFootprint,type CargoCircle} from './cargo-bay'
+import {createCargoGuide} from './cargo-guide'
+import {nearest} from '../player/movement'
 import {attachStationLoads} from './station-loads'
-import {heldLiftSize,shelfDeck,shelfOffset} from './lift-scale'
+import {shelfDeck,shelfOffset,type LiftContact} from './lift-scale'
 import {station,deliveryCrate,teamBarHalf} from './stations'
 import {restSign} from './rest-sign'
 import {cardioLane} from './cardio-visual'
@@ -13,6 +16,7 @@ import {climate} from './sky'
 import {createChallenge} from './challenge'
 import {paintGround} from './shading'
 import {serviceStyle} from './services'
+import {starterWayfinding} from './starter-wayfinding'
 
 function setup(scene:T.Scene,zone:number,anchors:Anchor[],level:number,available?:number[]) {
   const root=new T.Group()
@@ -42,18 +46,24 @@ function setup(scene:T.Scene,zone:number,anchors:Anchor[],level:number,available
   if(interior||zone>=10)root.add(accent)
 
   const loads=attachStationLoads(root)
-  const shelf: {model:T.Group,anchor:Anchor}[]=[]
+  const guards:CargoCircle[]=[]
+  scene.userData.worldLoadCollision=guards
+  const shelf: {model:T.Group,hardware?:T.Mesh,anchor:Anchor,wings:{circle:CargoCircle,base:number}[]}[]=[]
+  const guide=anchors.some(a=>a.kind==='lift')?createCargoGuide():undefined
+  if(guide)root.add(guide.object)
+  const guideOrigin=new T.Vector3()
+  const guideByAnchor=new Map<Anchor,LiftContact>()
   const restingBars:{id:number,mesh:T.Mesh}[]=[]
   const service=serviceStyle(zone)
   const gate=anchors.find(a=>a.kind==='coop')
-  const updateStage=createChallenge(root,zone,gate)
+  const updateStage=createChallenge(root,zone,gate,s.floor)
   arena(s,zone,level)
   for(const a of anchors){
     if(zone===0&&a.kind==='exercise'&&!(available??[]).includes(+a.id)){
       deliveryCrate(s.structure,a)
       continue
     }
-    station(s.structure,s.light,a,zone)
+    if(a.kind!=='lift')station(s.structure,s.light,a,zone)
     let shaft:T.Mesh|undefined
     if(a.kind==='exercise'&&[4,5,6,12,13,17].includes(+a.id)){
       const b=new Form()
@@ -78,11 +88,15 @@ function setup(scene:T.Scene,zone:number,anchors:Anchor[],level:number,available
     if(a.kind==='exercise')loads.add(a,shaft)
     if(a.kind==='lift') {
       const id=+a.id
-      const model=makeLift(id,heldLiftSize(id))
-      const y=shelfDeck+model.userData.halfHeight
-      model.position.set(a.x,y,a.z+shelfOffset(id))
+      const {body:model,hardware,contact}=stationCargo(id)
+      model.position.set(a.x,shelfDeck+contact.bottom,a.z+shelfOffset(id))
       root.add(model)
-      shelf.push({anchor:a,model})
+      if(hardware){hardware.position.copy(model.position);root.add(hardware)}
+      cargoBay(s.structure,s.floor,a,contact,zone)
+      const wings=cargoFootprint(a,contact).map(circle=>({circle,base:circle.radius}))
+      for(const {circle} of wings)guards.push(circle)
+      shelf.push({anchor:a,model,hardware,wings})
+      guideByAnchor.set(a,contact)
     }
     if(a.kind==='shop') {
       const wall=service.variant==='street'?0xa43831:service.shell
@@ -114,6 +128,7 @@ function setup(scene:T.Scene,zone:number,anchors:Anchor[],level:number,available
         root.add(fascia)
       }
     }else if(zone===1&&a.kind==='exercise'&&a.id==='1'){
+      starterWayfinding(s.floor,a)
       const z=a.z-.168
       for(const d of [-1,1])s.structure.box(a.x+d*.439,1.091,z,.041,.593,.058,graphite)
       s.structure.box(a.x,1.407,z,1.09,.319,.071,0x52dcee)
@@ -165,10 +180,19 @@ function setup(scene:T.Scene,zone:number,anchors:Anchor[],level:number,available
           || room.players.some(p=>p.zone===zone && ((p.liftAttempt?.objectId===id && room.now<p.liftAttempt.expiresAt)
             || (p.lastObject===id && room.now-p.lastRep<1120)))
         row.model.visible=!hasHolder && !(engaged && action.objectId===id)
+        if(row.hardware)row.hardware.visible=row.model.visible
+        for(const {circle,base} of row.wings)circle.radius=row.model.visible?base:0
+      }
+      if(guide){
+        const me=localId&&!training&&!engaged?room.players.find(p=>p.id===localId&&p.zone===zone&&p.pos.y<.26):undefined
+        const pick=me?nearest(guideOrigin.set(me.pos.x,me.pos.y,me.pos.z),anchors):undefined
+        const contact=pick?guideByAnchor.get(pick):undefined
+        guide.sync(pick??undefined,contact,!!pick&&!!displayed?.has(+pick.id))
       }
     },
     dispose() {
       disposeObject(root)
+      if(scene.userData.worldLoadCollision===guards)delete scene.userData.worldLoadCollision
       s.animate.length=0
       scene.fog=null
       scene.background=null

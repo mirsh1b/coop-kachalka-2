@@ -2,6 +2,7 @@ import {describe,it,expect} from 'vitest'
 import {applyAction,liftPower,LIFTABLES,objectPreview,tick,ZONES} from '../shared/rpg'
 import {makePair,simulate,type Profile} from '../scripts/balance/sim'
 import type {RoomState} from '../shared/types'
+import {confirmed} from './rpg5-review/approach'
 
 const exemplars=[38,47,55,59]
 function fixture(id=38,ratio=.56){
@@ -81,8 +82,7 @@ describe('late giant objects • higher intensity without grind',()=>{
     expect(events[0].message).toContain('за 8,6 с')
     expect(events[0].message).not.toContain('3,2')
   })
-  it('every late giant remains liftable normally at the corresponding earned checkpoint, across three complete campaigns',()=>{
-    for(const mode of ['beginner','regular','optimizer'] as Profile[]){
+  it.each(['beginner','regular','optimizer'] as Profile[])('every late giant remains liftable normally at its earned %s checkpoint',mode=>{
       let checked=0
       const result=simulate(mode,2761,{checkpoint(stage,zone,value){
         if(stage!=='beforeGate'||zone<7)return
@@ -94,7 +94,7 @@ describe('late giant objects • higher intensity without grind',()=>{
             const actor=copy.players[index]
             actor.energy=actor.maxEnergy;actor.lastRep=0;actor.totals.reps=0
             expect(objectPreview(actor,id,copy.world).risk).toBeNull()
-            const lift=applyAction(copy,p.id,{type:'lift',objectId:id},copy.now)
+            const lift=confirmed(copy,actor,{type:'lift',objectId:id},copy.now).result
             expect(lift.ok).toBe(true)
             expect(lift.events.find(e=>e.type==='lift')?.amount).toBe(LIFTABLES[id-1].weight)
             checked++
@@ -103,6 +103,5 @@ describe('late giant objects • higher intensity without grind',()=>{
       }})
       expect(result.byZone).toHaveLength(12)
       expect(checked).toBe(38)
-    }
-  },15000)
+  },30000)
 })

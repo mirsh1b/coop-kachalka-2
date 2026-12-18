@@ -10,13 +10,13 @@ import { once } from 'node:events'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { io, type Socket } from 'socket.io-client'
 import { RoomStore } from '../../server/persistence'
-import type { ClientEvents, ServerEvents, GameAction, Handshake, Ticket } from '../../shared/types'
+import type { ClientEvents, ServerEvents, GameAction, Handshake, Ticket, RoomState, PlayerState } from '../../shared/types'
 import { ZONES, PETS, gymCost } from '../../shared/rpg'
 import { layout } from '../../shared/world/layout'
 import { createFixture } from './fixture'
 
 type Client=Socket<ServerEvents,ClientEvents>
-type Peer={socket:Client;ticket:Ticket}
+type Peer={socket:Client;ticket:Ticket;room:RoomState}
 const clients:Client[]=[]
 const couch=createFixture(1),earth=createFixture(12)
 const store=new RoomStore(couch.saveDir)
@@ -69,7 +69,14 @@ async function enter(req:Handshake) {
   const socket=await open()
   const response=await socket.timeout(2500).emitWithAck('enter',req)
   if (!response.ok) throw new Error(response.message)
-  return {socket,ticket:response.ticket}
+  const peer:Peer={socket,ticket:response.ticket,room:response.room}
+  socket.on('snapshot',r=>{peer.room=r})
+  socket.on('patch',patch=>{
+    if(patch.coop!==undefined)peer.room.coop=patch.coop
+    for(const delta of patch.players??[])Object.assign(peer.room.players.find(p=>p.id===delta.id)!,delta)
+    peer.room.now=patch.now
+  })
+  return peer
 }
 const resume=(t:Ticket)=>enter({op:'resume',code:t.code,token:t.token})
 const command=(p:Peer,action:GameAction)=>p.socket.timeout(2500).emitWithAck('command',
@@ -123,14 +130,40 @@ async function freshPair() {
   console.log('PASS production: HTTP assets, host + guest, 3rd denied, synchronized train, solo lift, team lift')
   return pair
 }
-async function pairs(pair:Peer[],max:number) {
-  for (let n=0;n<max;n++) {
-    if (n) await sleep(720)
-    await act(pair[0],{type:'rep'})
-    if (inspect(pair[0]).coop?.phase==='won') break
-    await act(pair[1],{type:'rep'})
-    if (inspect(pair[0]).coop?.phase==='won') break
+/** Socket-level test inputs are individual receipts at human rates. No time/score/count supplied. */
+const current=(p:Peer)=>p.room.players.find(v=>v.id===p.ticket.id)!
+const setOf=(p:PlayerState)=>(p as PlayerState & {pressSet?:{count:number;target:number;minGapMs:number}}).pressSet
+async function trainingRep(p:Peer,id:number) {
+  const action:GameAction={type:'train',exerciseId:id,active:true}
+  await act(p,action)
+  const initial=setOf(current(p))
+  if(!initial)return
+  for(let i=1;i<initial.target;i++){
+    await sleep(Math.max(160,initial.minGapMs+40))
+    await act(p,action)
   }
+  assert.equal(setOf(current(p))?.count??0,0,'a complete physical station series must close')
+}
+async function teamSet(pair:Peer[],relay=false) {
+  const room=pair[0].room.coop??inspect(pair[0]).coop
+  assert.ok(room?.startsAt,'a live attempt key comes from the server')
+  const rule=(room as typeof room & {tapRule?:{target:number;minGapMs:number}}).tapRule
+  assert.ok(rule,'active game supplies its tap policy')
+  const burst=async(peers:Peer[])=>{
+    const latest=pair[0].room.coop??room
+    const allowed=Math.max(...peers.map(p=>(latest.lastRep[p.ticket.id]||0)+690))
+    await sleep(Math.max(0,allowed-Date.now()))
+    for(let tap=0;tap<rule.target;tap++){
+      if(pair[0].room.coop?.phase==='won')break
+      await Promise.all(peers.map(p=>act(p,{type:'rep',startsAt:room.startsAt} as GameAction)))
+      if(tap<rule.target-1)await sleep(Math.max(150,rule.minGapMs+40))
+    }
+  }
+  if (relay) {for(const p of pair)await burst([p])}
+  else await burst(pair)
+}
+async function pairs(pair:Peer[],max:number) {
+  for (let n=0;n<max && pair[0].room.coop?.phase!=='won';n++)await teamSet(pair)
   assert.equal(inspect(pair[0]).coop?.phase,'won')
 }
 async function challenge(fixture:ReturnType<typeof createFixture>,zone:number,objectId:number) {
@@ -225,13 +258,12 @@ async function syncStation(zone:3|12,exerciseId:17|18) {
   store.commit(seed)
   const pair=await Promise.all(fixture.tickets.map(resume))
   const order=exerciseId===17?pair:[...pair].reverse()
-  const train:GameAction={type:'train',exerciseId,active:true}
-  await act(order[0],train)
+  await trainingRep(order[0],exerciseId)
   const waiting=inspect(order[0])
   assert.equal(waiting.world.teamReps,0)
   assert.ok(waiting.players.some(p=>p.pendingSync?.exerciseId===exerciseId))
   await sleep(120)
-  await act(order[1],train)
+  await trainingRep(order[1],exerciseId)
   const result=inspect(order[1])
   assert.equal(result.world.teamReps,2)
   assert.ok(result.players.every(p=>!p.pendingSync && p.totals.sync===1 && p.totals.perfect===1))
@@ -294,20 +326,17 @@ async function teamTrial(mode:'support'|'contest'|'marathon'|'push', contestId:1
   } else if (mode==='marathon') {
     for(let i=0;i<32 && inspect(a).coop?.phase!=='won';i++){
       if (i) await sleep(1025)
-      await Promise.all(pair.map((p,index)=>act(p,{type:'train',exerciseId:index+1})))
+      await Promise.all(pair.map((p,index)=>trainingRep(p,index+1)))
     }
     const result=inspect(a)
     assert.equal(result.coop?.phase,'won')
     assert.ok(result.players.every((p,i)=>p.totals.exercises[i+1]>0))
     console.log('PASS extra: two different exercises add to a shared team marathon')
   } else {
+    const outcomes:string[]=[]
+    a.socket.on('events',events=>outcomes.push(...events.map(e=>e.message)))
     const reps=contestId===2?35:contestId===6?16:13
-    for (let i=0;i<reps;i++) {
-      if (i) await sleep(730)
-      // Relay needs ordered A, B, A, B even under high load.
-      await act(a,{type:'rep'})
-      await act(b,{type:'rep'})
-    }
+    for (let i=0;i<reps;i++) await teamSet(pair,contestId===3)
     const running=inspect(a)
     assert.equal(running.coop!.scores.length,4)
     if (contestId===1) {
@@ -317,10 +346,14 @@ async function teamTrial(mode:'support'|'contest'|'marathon'|'push', contestId:1
     }
     if (contestId===2) assert.equal(running.coop!.scores[0],3500)
     if (contestId===3) assert.equal(running.coop!.handoffs,25)
-    await sleep(Math.max(0,running.coop!.expiresAt-Date.now())+500)
+    // The server resolves on its RPG tick. Under a fully concurrent matrix, a
+    // fixed sleep after wall time can read the previous durable active state.
+    // Wait for the real outcome; never extend the in-game input deadline.
+    const deadline=running.coop!.expiresAt+6500
+    while(a.room.coop?.phase==='active'&&Date.now()<deadline)await sleep(100)
     const result=inspect(a)
     assert.equal(result.world.championship,contestId===6)
-    assert.ok(result.world.bestScores[contestId]>0)
+    assert.ok(result.world.bestScores[contestId]>0,JSON.stringify({contestId,phase:a.room.coop?.phase,score:running.coop!.scores,deadline:running.coop!.expiresAt,now:Date.now(),outcomes:outcomes.slice(-5)}))
     assert.ok(result.players.every(p=>p.totals.contests>0))
     if (physical) assert.ok(result.players.every(p=>p.pos.z>=3.7))
     console.log('PASS extra: timed team contest '+contestId+', three opponents, final score + rewards')
@@ -329,6 +362,12 @@ async function teamTrial(mode:'support'|'contest'|'marathon'|'push', contestId:1
 }
 async function main() {
   await boot()
+  const selected=Number(process.argv.find(a=>a.startsWith('--contest='))?.split('=')[1])
+  if(selected){
+    assert.ok(Number.isInteger(selected)&&selected>=1&&selected<=6)
+    await teamTrial('contest',selected as 1|2|3|4|5|6)
+    return
+  }
   const jobs=[freshPair(),challenge(couch,1,16),challenge(earth,12,60)]
   if (process.argv.includes('--all-zones')) {
     for (const zone of ZONES.slice(1,11)) {

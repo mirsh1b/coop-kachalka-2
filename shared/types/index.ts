@@ -7,7 +7,7 @@ export interface Appearance {
   style: number; face: number; accessory: number;
 }
 export interface GameSettings {
-  quality: 'low'|'medium'|'high'; sensitivity: number; shake: boolean; effects: boolean; music: number; sfx: number;
+  quality: 'low'|'medium'|'high'; sharp?: true; sensitivity: number; shake: boolean; effects: boolean; music: number; sfx: number;
 }
 export interface Position { x: number; y: number; z: number }
 export interface Movement extends Position { yaw: number; anim: string }

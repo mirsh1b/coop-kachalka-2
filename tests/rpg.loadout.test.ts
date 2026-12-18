@@ -2,6 +2,8 @@ import {describe,it,expect} from 'vitest'
 import {makePair} from '../scripts/balance/sim'
 import {applyAction,isGameAction,MUSCLES,preview,tick,weightOptions} from '../shared/rpg'
 import type {GameAction} from '../shared/types'
+import {confirmed,inputs} from './rpg5-review/approach'
+import {PAIR_TRAIN_READY_MS} from '../shared/rpg/minigames'
 const build=(value=1)=>({arms:value,legs:value,chest:value,back:value,stamina:value,speed:value})
 function playground(){
   const room=makePair(),[a,b]=room.players
@@ -35,7 +37,10 @@ describe('working weight bound to exercising muscles, not generic rating',()=>{
     expect(preview(a,4,1,room.world).weight).toBe(25)
     const simple={...a,stationWeights:{}}
     expect(preview(a,4,1,room.world).energy).toBeGreaterThan(preview(simple,4,1,room.world).energy)
-    const result=go({type:'train',exerciseId:4,load:1})
+    const before=a.totals.reps, series=confirmed(room,a,{type:'train',exerciseId:4,load:1},room.now)
+    const result=series.result
+    expect(series.results.slice(0,-1).every(row=>!row.events.some(e=>e.type==='train'))).toBe(true)
+    expect(a.totals.reps).toBe(before+1)
     expect(result.events.find(e=>e.type==='train')?.amount).toBe(25)
     expect(a.lastWeight).toBe(25);expect(a.weightLocked).toBe(true)
     expect(select(15).ok).toBe(false)
@@ -67,7 +72,7 @@ describe('working weight bound to exercising muscles, not generic rating',()=>{
     expect(edge.options.find(x=>x.kg===60)?.available).toBe(false)
     expect(go({type:'setWeight',exerciseId:4,weight:60}).ok).toBe(false)
     expect(go({type:'setWeight',exerciseId:4,weight:52.5}).ok).toBe(false)
-    expect(go({type:'train',exerciseId:4}).events.find(e=>e.type==='train')?.amount).toBe(55)
+    expect(confirmed(room,a,{type:'train',exerciseId:4},room.now).result.events.find(e=>e.type==='train')?.amount).toBe(55)
     expect(preview(a,4,1,room.world).loadAmount).toBe(3) // bounded growth, despite the larger permitted mass
   })
   it('renders only nearby choices even at enormous strength and treats the exact server step as the authority',()=>{
@@ -86,24 +91,29 @@ describe('working weight bound to exercising muscles, not generic rating',()=>{
   it('does not unlock a confirmed approach during a long pause or after a later sync intent expires',()=>{
     const {a,b,room,go}=playground(),start=room.now,id=17
     room.world.unlocked=3;a.zone=b.zone=3
-    expect(go({type:'train',exerciseId:id},0,a).ok).toBe(true)
-    expect(go({type:'train',exerciseId:id},240,b).ok).toBe(true)
+    const series=[
+      ...inputs(room,a,{type:'train',exerciseId:id},start),
+      ...inputs(room,b,{type:'train',exerciseId:id},start+240),
+    ].sort((l,r)=>l.at-r.at)
+    for(const tap of series)expect(go(tap.action,tap.at-start,tap.p).ok).toBe(true)
     expect(a.totals.exercises[id]).toBe(1);expect(a.weightLocked).toBe(true)
     tick(room,start+5400)
     expect(a.weightLocked).toBe(true)
-    expect(go({type:'train',exerciseId:id},5600,a).ok).toBe(true)
+    const pending=confirmed(room,a,{type:'train',exerciseId:id},start+5600)
+    expect(pending.result.ok).toBe(true)
     expect(a.pendingSync?.exerciseId).toBe(id)
-    tick(room,start+7400)
+    tick(room,pending.at+PAIR_TRAIN_READY_MS+1)
+    const elapsed=pending.at-start+PAIR_TRAIN_READY_MS
     expect(a.pendingSync).toBeNull();expect(a.weightLocked).toBe(true)
-    expect(go({type:'setWeight',exerciseId:id,weight:null},7500,a).ok).toBe(false)
-    expect(go({type:'stop'},7600,a).ok).toBe(true)
-    expect(go({type:'setWeight',exerciseId:id,weight:null},7700,a).ok).toBe(true)
+    expect(go({type:'setWeight',exerciseId:id,weight:null},elapsed+100,a).ok).toBe(false)
+    expect(go({type:'stop'},elapsed+200,a).ok).toBe(true)
+    expect(go({type:'setWeight',exerciseId:id,weight:null},elapsed+300,a).ok).toBe(true)
   })
   it('makes a real repeat grow only active groups and allows legacy default without stored weights',()=>{
     const {a,go,room}=playground(),before={...a.stats}
     delete a.stationWeights
     expect(a.stationWeights).toBeUndefined()
-    const result=go({type:'train',exerciseId:4})
+    const result=confirmed(room,a,{type:'train',exerciseId:4},room.now).result
     expect(result.events.find(e=>e.type==='train')?.amount).toBe(10)
     for(const key of MUSCLES){
       if(['arms','chest','back'].includes(key))expect(a.stats[key]).toBeGreaterThan(before[key])

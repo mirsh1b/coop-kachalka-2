@@ -1,8 +1,8 @@
-import { Box3, Group, MathUtils, Object3D, Scene, Vector3 } from 'three'
+import { Group, MathUtils, Object3D, Scene, Vector3 } from 'three'
 import { disposeObject, Form } from '../world/art'
-import { makeLift } from '../world/lift'
+import { stationCargo } from '../world/cargo-mount'
 import {createWeightVisual,type WeightKind} from '../world/load-appearance'
-import { heldLiftSize,shelfDeck,shelfOffset } from '../world/lift-scale'
+import { shelfDeck,shelfOffset } from '../world/lift-scale'
 import { machine, teamLaneHalf } from '../world/stations'
 import type { Avatar } from './avatar'
 import type { Anchor } from '../../shared/types'
@@ -20,33 +20,23 @@ export class Props {
   private weightId=-1
   private home=new Vector3()
   private halfY=0
+  private hullWidth=0
+  private splitLift=false
   private lip=0
   private pivot=.576
   private span=.205
+  private reach=.47
   private rig?:Group
   private prepare(id:number){
     if(id===this.weightId)return
     if(this.rig)disposeObject(this.rig)
-    this.weight=makeLift(id,heldLiftSize(id));this.weightId=id
-    this.rig=new Group();this.rig.name='Предмет в движении '+id;this.rig.add(this.weight)
-    const size=new Box3().setFromObject(this.weight).getSize(new Vector3())
-    this.halfY=this.weight.userData.halfHeight??size.y*.5
-    const small=id<=3
-    this.pivot=small?shelfDeck+this.halfY*.85:shelfDeck-.026
-    this.lip=small?0:size.z*.5+.074
-    this.span=small?Math.min(.185,Math.max(.042,size.x*.46)):.216
-    if(!small){
-      // A load-bearing cradle extends from the near-bottom edge to the same
-      // horizontal handles used by the actor. A bus and a kettlebell can share
-      // contact anchors without being resized to fit a human forearm.
-      const m=new Form(),y=this.pivot-shelfDeck-this.halfY
-      m.rod([-.285,y,-this.lip],[.285,y,-this.lip],.021,0xc0c7ca)
-      for(const s of [-1,1]){
-        m.rod([s*.218,y,-this.lip],[s*.218,y+.033,-size.z*.20],.014,0x596275)
-        m.rod([s*.112,y,-this.lip],[s*.249,y,-this.lip],.026,0x35384e)
-      }
-      this.rig.add(m.mesh())
-    }
+    const {body,hardware,contact}=stationCargo(id)
+    this.weight=body;this.weightId=id;this.splitLift=false
+    this.rig=new Group();this.rig.name='Предмет в движении '+id;this.rig.add(body)
+    this.halfY=contact.bottom;this.hullWidth=contact.size.x;this.pivot=contact.pivot;this.lip=contact.lip
+    this.span=contact.span
+    this.reach=contact.reach
+    if(hardware)this.rig.add(hardware)
     this.rig.visible=false;this.scene.add(this.rig)
   }
   private twin?:Object3D
@@ -112,11 +102,23 @@ export class Props {
       c.gripBase=this.pivot;c.gripSpan=this.span
       // Toes remain outside the solid display plinth. The reach comes from a
       // modest forward hinge, not from moving the shoes through the pedestal.
-      c.gripReach=Math.max(.47,.915+edge-this.lip)
+      c.gripReach=this.reach
       position.z+=edge-this.lip-c.gripReach
-      // A second lifter moves into a separate lane only after taking the load;
-      // both copies agree with the original shelf transform at first contact.
-      if(shared)position.x+=sign*(.61+.47*lateBulk)*(c.liftHeight??0)
+      // Two independent lifts may be presented side-by-side. Use the width of
+      // the real body, not a small prop offset, while keeping the first
+      // contact at the shelf. Shift the pair as a group away from a wall.
+      const rise=c.liftHeight??0
+      // The local carrying film can outlive the network's short shared cue.
+      // Keep both lanes until the load reaches the floor, never merge mid-air.
+      this.splitLift=shared||this.splitLift&&rise>.03
+      if(this.splitLift){
+        const halfGap=Math.max(.61+.47*lateBulk,(this.hullWidth+.16)*.50)
+        const safeCenter=Math.max(0,11.45-halfGap-this.hullWidth*.50)
+        const origin=MathUtils.clamp(a.x,-safeCenter,safeCenter)
+        const slide=MathUtils.smoothstep(rise,.03,.45)
+        this.pairCenter=MathUtils.lerp(a.x,origin,slide)
+        position.x=this.pairCenter+sign*halfGap*slide
+      }
     }else if(id===17||id===18){
       position.x+=sign*teamLaneHalf
       if(id===18)position.y=.083
@@ -152,6 +154,7 @@ export class Props {
       this.twinStack.update(c.stationKg,this.loadBasis.base,dt,Math.sin(Math.PI*c.phase)**2*.23,c.owner||'',this.loadBasis)
     }
     const rig=this.rig, h=c.liftHeight??0
+    if(!c.lift)this.splitLift=false
     if(!rig)return
     rig.visible=c.lift===this.weightId&&h>.00002
     if(!rig.visible)return

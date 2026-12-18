@@ -3,23 +3,11 @@ import type {Anchor,RoomState} from '../../shared/types/index'
 import {stage} from '../../shared/world/layout'
 import {Form,PI,TAU,chrome,gold,ink,mint,white,disposeObject} from './art'
 import {makeLift} from './lift'
-import {epicLift} from './lift-scale'
+import {challengeSize,epicLift} from './lift-scale'
 import {deepLift,lightDeepCargo,makeTether} from './deep-lift'
 import {levelFraction,targetStature} from '../player/physique'
 import {cargoContact} from './shading'
-
-function challengeSize(id:number) {
-  const epic=epicLift(id)
-  if(epic)return epic.size
-  if(id>=49)return 3.85
-  if(id>=38)return 3.62
-  if(id>=25)return 3.34
-  if(id>=22)return 2.63
-  if(id===16)return 2.03
-  if(id===15)return 1.77
-  if(id<=8)return 1.02
-  return 1.66
-}
+export {challengeSize} from './lift-scale'
 
 // Keep heads out of the cargo volume. The carrying camera looks towards +Z,
 // the normal lift camera towards -Z. The handles stay on the authoritative rail.
@@ -87,10 +75,14 @@ function grips() {
   return b.mesh()
 }
 
-function rollingLane() {
+function rollingLane(){
   const path=new Form()
-  for(const x of [-1.946,1.946])for(let i=0;i<8;i++){
-    path.box(x,.062,.322+i*.717,.087,.033,.415,gold)
+  for(const d of [-1,1])for(let i=0;i<12;i++){
+    // Each short interval is half a scene metre. Staging markings and the
+    // landing target remain on the authoritative six-metre route.
+    const x=d*2.315
+    path.box(x,.043,.19+i*.50,i%2?.041:.078,.012,i%2?.125:.225,gold)
+    if(i%2===0)path.box(x-d*.15,.044,.19+i*.50,.245,.014,.042,gold)
   }
   for(const z of [1.341,2.597,3.853])for(const i of [-1,1]){
     path.box(i*.261,.061,z,.697,.035,.126,white,.589*i)
@@ -131,11 +123,31 @@ function celestialFX(parent:T.Group,industrial=false) {
   return {flux,halo}
 }
 
-export function createChallenge(root:T.Group,zone:number,gate:Anchor|undefined) {
+function restingBed(floor:Form, zone:number, size:T.Vector3){
+  const width=Math.max(.72,size.x*.5+.15),depth=Math.max(.51,size.z*.5+.09)
+  const metal=zone<=2?0x494b47:0x49515c,stripe=zone<=2?0xc79b54:0xd7a747
+  floor.at(stage.x,0,stage.z,b=>{
+    // Upper surface exactly meets the bottom of the idle cargo. This is a
+    // sunk loading bed, never a step or a new obstacle on the carry rail.
+    b.cushion(0,.014,0,width*2,.042,depth*2,metal)
+    for(const x of [-width+.075,width-.075]){
+      b.box(x,.029,0,.066,.016,depth*1.92,ink)
+      for(const z of [-depth+.09,depth-.09]) b.box(x,.036,z,.043,.008,.137,stripe)
+    }
+    for(const z of [-depth+.038,depth-.038])
+      for(let i=-Math.floor(width/.25);i<=Math.floor(width/.25);i++){
+        b.paint(i*.25,.0395,z,.112,i%2===0?.057:.033,i%2===0?stripe:chrome,0,-PI/2)
+      }
+  })
+}
+
+export function createChallenge(root:T.Group,zone:number,gate:Anchor|undefined,floor?:Form) {
   const lift=new T.Group()
   lift.name='Совместный подъём'
   const handles=grips()
   const shadow=cargoContact()
+  const size=new T.Vector3()
+  let cargoBottom=0,straddle=0,platformWidth=1,platformDepth=1
   const tines=new Form()
   for(const x of [-.478,.478]) {
     tines.box(x,0,.514,.089,.118,1.1,ink)
@@ -192,7 +204,14 @@ export function createChallenge(root:T.Group,zone:number,gate:Anchor|undefined) 
         cargo.position.set(stage.x,deep.restY,-deep.distance)
         lightDeepCargo(cargo)
       }else cargo.position.set(stage.x,(cargo.userData.halfHeight??0)+.054,stage.z)
-      const size=new T.Box3().setFromObject(cargo).getSize(new T.Vector3())
+      // Measure the true transformed hull (not the rotated conservative
+      // boxes of nested meshes); also keep the landing support under it.
+      const bounds=new T.Box3().setFromObject(cargo,true)
+      bounds.getSize(size)
+      cargoBottom=deep?0:cargo.position.y-bounds.min.y
+      straddle=size.z*.50+.545
+      platformWidth=Math.max(.64,(size.x+.19)/2.32)
+      platformDepth=Math.max(.66,(size.z+.14)/1.156)
       shadow.scale.set(size.x*.685/(deep?.magnification??1),1,size.z*.756/(deep?.magnification??1))
       shadow.position.set(stage.x,.024,stage.z)
       lift.add(cargo)
@@ -203,6 +222,7 @@ export function createChallenge(root:T.Group,zone:number,gate:Anchor|undefined) 
     returning=hadLoad=false
   }
   change(resting)
+  if(floor&&resting&&!epicLift(resting))restingBed(floor,zone,size)
   return (dt:number,time:number,room:RoomState,effects:boolean)=>{
     const action=room.coop?.zone===zone?room.coop:null
     const engaged=action&&action.phase!=='invite'&&action.kind!=='marathon'&&action.kind!=='contest'
@@ -227,13 +247,14 @@ export function createChallenge(root:T.Group,zone:number,gate:Anchor|undefined) 
     // (walkable and nonblocking); the loaded platform travels behind the pair.
     if(epic)hover=T.MathUtils.damp(hover,engaged?0:1,7.25,dt)
     let clearDeck=epic?.approachDeck??1.812
-    if(epic&&!deep){
-      // These loads hover above a walkable approach. Retain the original
-      // idle staging for short athletes and provide the tallest present
-      // participant plus headwear a real overhead clearance.
+    let buildClearance=0
+    if(epic&&!deep||engaged&&!epic&&id>0){
       for(const player of room.players)if(player.online&&player.zone===zone){
         const stature=targetStature(levelFraction(player.level,player.xp,player.xpNext))
-        clearDeck=Math.max(clearDeck,stature+.42)
+        // Late athletes shed none of their normal reach or width in a
+        // beginner hall: move the payload's bed, not the athlete or rails.
+        if(epic)clearDeck=Math.max(clearDeck,stature+.42)
+        else buildClearance=Math.max(buildClearance,.40*T.MathUtils.smoothstep(stature,1.9,3.0))
       }
     }
     overheadDeck=overheadDeck===undefined?clearDeck:T.MathUtils.damp(overheadDeck,clearDeck,5.75,dt)
@@ -241,7 +262,8 @@ export function createChallenge(root:T.Group,zone:number,gate:Anchor|undefined) 
     // The shallow angle on this especially broad shell needs more depth
     // for a late actor straightening up immediately after a released set.
     const wideShellStandoff=id===49&&epic?Math.max(0,overheadDeck-epic.approachDeck)*1.15:0
-    const desiredShift=engaged?(moving?1:-1)*((epic?.backstage??clearance(id))+wideShellStandoff):0
+    const standOff=epic?.backstage??(id<0?clearance(id):Math.max(clearance(id),straddle+buildClearance))
+    const desiredShift=engaged?(moving?1:-1)*(standOff+wideShellStandoff):0
     const aboveHandles=epic?.activeDeck??.133
     let bottom=epic?T.MathUtils.lerp(liftHeight+aboveHandles,floatHeight,hover):liftHeight+(engaged?.133:.035)
     // On release the tall athletes can still be standing at the rail. Lift
@@ -260,8 +282,8 @@ export function createChallenge(root:T.Group,zone:number,gate:Anchor|undefined) 
     forks.rotation.y=shift<0?PI:0
     forks.scale.z=Math.max(.001,Math.abs(shift))
     platform.position.set(stage.x,liftHeight,z+shift)
-    platform.scale.x=id===16?.865:id===15?.628:id===46?.647:id===39?.499:id<=14?.65:1
-    platform.scale.z=id===39?1.801:id===29||id===34?.826:1
+    platform.scale.x=id<0?.865:platformWidth
+    platform.scale.z=id<0?1:platformDepth
     if(epic){
       const blend=1-hover
       platform.position.y=bottom-.130
@@ -278,7 +300,7 @@ export function createChallenge(root:T.Group,zone:number,gate:Anchor|undefined) 
       const offset=effects?.038*Math.cos(time*.7):0
       cargo.position.set(stage.x,deep.restY+liftHeight*deep.riseScale+offset,-deep.distance+shift*.12)
       tether?.sync(!!engaged&&hover<.97,stage.x,bottom,z+shift,cargo,effects,progress)
-    }else cargo.position.set(stage.x,push?0:cargo.userData.halfHeight+bottom,z+shift)
+    }else cargo.position.set(stage.x,push?0:cargoBottom+bottom,z+shift)
     // Keep both devices looking at the same hemisphere; smooth sparse server timestamps.
     if(id>=49&&id!==55) {
       const now=room.now?room.now*.001:time

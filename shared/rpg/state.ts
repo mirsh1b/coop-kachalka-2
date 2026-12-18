@@ -30,7 +30,7 @@ export function roll(w:RpgWorld) {
   return w.seed/4294967296
 }
 
-const noArgs = new Set(['cardioStart','cardioStep','cardioStop','accept','cancel','rep','stop','assist','share','boost','ability','union','teleport','rest',
+const noArgs = new Set(['cardioStart','cardioStep','cardioStop','accept','cancel','stop','assist','share','boost','ability','union','teleport','rest',
   'marathon','push','resetTalents','upgradeGym','prestige','cancelPrestige'])
 const whole=(v:unknown,min:number,max:number):v is number => typeof v==='number' && Number.isSafeInteger(v) && v>=min && v<=max
 const key=(v:unknown):v is string => typeof v==='string' && /^[a-z][A-Za-z0-9_-]{0,40}$/.test(v)
@@ -42,6 +42,8 @@ export function isGameAction(value:unknown):value is GameAction {
   const only=(...args:string[])=> fields.every(k=>k==='type'||args.includes(k))
   if(noArgs.has(a.type)) return fields.length===1
   switch(a.type){
+    case 'rep': return only('startsAt') && (a.startsAt===undefined||whole(a.startsAt,1,Number.MAX_SAFE_INTEGER))
+    case 'spotTap': return only('startsAt') && whole(a.startsAt,1,Number.MAX_SAFE_INTEGER)
     case 'train': return only('exerciseId','load','active') && whole(a.exerciseId,1,18)
       && (a.load===undefined||whole(a.load,1,3)) && (a.active===undefined||typeof a.active==='boolean')
     case 'lift': return only('objectId','active') && whole(a.objectId,1,60) && (a.active===undefined||typeof a.active==='boolean')

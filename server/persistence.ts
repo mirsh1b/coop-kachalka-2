@@ -54,7 +54,14 @@ export class RoomStore {
   commit(data: SaveData) {
     const target = this.path(data.room.code)
     const temp = target + '.' + randomBytes(8).toString('hex') + '.tmp'
-    const body = JSON.stringify(data)
+    // A scheduled save or another player's confirmed change must not turn an
+    // unfinished press series into on-disk progress. Keep the live copy intact.
+    const {room}=data
+    const body = JSON.stringify({...data,room:{...room,
+      players:room.players.map(p=>p.pressSet!==undefined||p.manualStreak!==undefined
+        ? {...p,pressSet:undefined,manualStreak:undefined}:p),
+      coop:room.coop?.taps===undefined?room.coop:{...room.coop,taps:undefined}
+    }})
     const fd = openSync(temp, 'wx', 0o600)
     try {
       try {

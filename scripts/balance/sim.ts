@@ -1,10 +1,13 @@
 /**
  * Synthetic pair using the real reducer and simulated server clock, not a measured playthrough.
  * Walking, shopping and reading time are estimates. All unlocks come from actions, never clocks.
+ * Each manual tap is scheduled separately and validated by the production action reducer.
+ * Pickup and training choices recover honestly from temporary changes in working capacity.
  */
 import type {GameAction,GameEvent,PlayerState,RoomState,SaveData,Specialization} from '../../shared/types'
 import {layout,stage} from '../../shared/world/layout'
 import {settlePair} from '../../shared/rpg/pair'
+import {coopTapRule, type TapRuleConfig} from '../../shared/rpg/hardcore-tuning'
 import {validateDistance,takeSides,movePlayer} from '../../server/input'
 import {applyAction,createPlayerProgress,createRoomProgress,tick,preview,teamPower,price,updatePower,
   EXERCISES,GEAR,TALENTS,ZONES,LIFTABLES,QUESTS,ACHIEVEMENTS,gymCost,liftPower,catchUp,objectPreview,restRecoveryPerSecond,movement,specCost} from '../../shared/rpg'
@@ -32,6 +35,7 @@ export interface SimulationOptions {
   collectAll?:boolean
   noUpgrades?:boolean
   sharedProgress?:boolean
+  tapRates?:readonly [number,number]
   /** Optional, simulation-only JSON observation: never expose a mutable game state to a probe. */
   checkpoint?:(stage:'beforeGate'|'afterGate'|'postgame',zone:number,state:string)=>void
 }
@@ -46,6 +50,21 @@ export function simulate(mode:Profile,seed=2761,options:SimulationOptions={}) {
   const byZone:number[]=[], features:Record<string,number>={}
   let energyWait=0,restStops=0, actions=0, perfect=0, active=0, loadTotal=0
   let skipped=0,catchUpReps=0,maxCatchUp=0,splitReps=0
+  let taps=0,plannedTaps=0,hardSets=0,teamSets=0,hardActiveMs=0,replans=0
+  const rates=options.tapRates??([mode==='beginner'?2.5:mode==='regular'?3.5:5,mode==='beginner'?2.5:mode==='regular'?3.5:5] as const)
+  const plan=(rule:TapRuleConfig|null,index:number)=>{
+    if(!rule)return [0]
+    const rate=rates[index]
+    const delay=Math.max(rule.minGapMs+1,Math.round(1000/rate))
+    const series=Array.from({length:rule.target},(_,i)=>i*delay)
+    if(delay>rule.maxGapMs||series.at(-1)!>=rule.windowMs)
+      throw Error('Input pace cannot fit '+rate+' cps in '+JSON.stringify(rule))
+    return series
+  }
+  const counts=(steps:number[],team=false)=>{
+    plannedTaps+=steps.length
+    if(steps.length>1){if(team)teamSets++;else hardSets++;hardActiveMs+=steps.at(-1)!}
+  }
   let lastReward=0,longestGap=0
   const friendshipAt:Record<number,number>={1:0}
   const markReward=()=>{
@@ -105,7 +124,7 @@ export function simulate(mode:Profile,seed=2761,options:SimulationOptions={}) {
     restTrip(buddy.zone===p.zone&&buddy.energy<buddy.maxEnergy*.67?[p,buddy]:[p])
     if(p.energy<cost())restTrip([p])
   }
-  const go=(p:PlayerState,action:GameAction)=>{
+  const go=(p:PlayerState,action:GameAction,tolerant=false)=>{
     const distanceError=validateDistance(room,p,action)
     if(distanceError)throw Error('Geometry rejected '+JSON.stringify(action)+': '+distanceError)
     if(action.type==='lift')recoverTo(p,()=>objectPreview(p,action.objectId,w).energy)
@@ -113,13 +132,41 @@ export function simulate(mode:Profile,seed=2761,options:SimulationOptions={}) {
     // Match rooms.ts: both have approached the anchor; accept places them on the shared stage.
     if(action.type==='accept'&&room.coop&&(room.coop.objectId||room.coop.kind==='push'||room.coop.kind==='carry'))takeSides(room)
     const previous=before()
+    if(action.type==='train'||action.type==='lift'||action.type==='rep'||action.type==='strain')taps++
     const out=applyAction(room,p.id,action,room.now)
-    if(!out.ok)throw Error(mode+' / zone '+p.zone+' / '+JSON.stringify(action)+' @ '+minutes()+': '+out.message)
+    if(!out.ok){
+      if(tolerant)return out
+      throw Error(mode+' / zone '+p.zone+' / '+JSON.stringify(action)+' @ '+minutes()+': '+out.message)
+    }
     if(shared)settlePair(data,previous,action,p.id)
     actions++
     friendshipAt[w.friendship]??=minutes()
     track(out.events)
     if(out.events.some(e=>e.perfect))perfect++
+    return out
+  }
+  function soloObject(id:number){
+    for(const p of room.players){
+      if(liftPower(p,id,w)<LIFTABLES[id-1].required)return false
+      recoverTo(p,()=>objectPreview(p,id,w).energy)
+      const before=p.totals.objects[id]??0
+      let first=0
+      if(p.lastRep||p.totals.reps)advance(Math.max(0,p.lastRep+objectPreview(p,id,w).cooldown-room.now))
+      if(liftPower(p,id,w)<LIFTABLES[id-1].required)return false
+      const steps=plan(objectPreview(p,id,w).pressRule,p===a?0:1)
+      counts(steps)
+      {
+        for(const t of steps){
+          advance(t-first);first=t
+          if(liftPower(p,id,w)<LIFTABLES[id-1].required){go(p,{type:'stop'});replans++;return false}
+          const x=go(p,{type:'lift',objectId:id,active:true},true)
+          if(!x.ok){replans++;return false}
+          if((p.totals.objects[id]??0)>before)break
+        }
+      }
+      if((p.totals.objects[id]??0)<=before)return false
+    }
+    return true
   }
   function scheduledRest(ms:number){
     const tired=room.players.filter(p=>p.maxEnergy-p.energy>=24)
@@ -127,24 +174,38 @@ export function simulate(mode:Profile,seed=2761,options:SimulationOptions={}) {
   }
   function pair(action:GameAction){
     advance(3000)
-    const tired=room.players.filter(p=>p.energy<55)
+    const tired=room.players.filter(p=>p.energy<Math.min(p.maxEnergy*.72,83))
     if(tired.length)restTrip(tired)
     if(action.type==='invite')for(const p of room.players)approach(p,'object',action.objectId)
     go(a,action);advance(1750);go(b,{type:'accept'});advance(3150)
     const c=room.coop!
+    const gate=c.objectId?LIFTABLES[c.objectId-1].required:ZONES[(c.zone||w.unlocked)-1].required
+    const rule=c.tapRule??coopTapRule(c.kind,c.contestId,c.zone,teamPower(room)/gate,c.objectId||undefined)
     for(let i=0;i<80&&room.coop&&c.phase!=='won';i++){
       if(c.kind==='carry'||c.kind==='push')for(const p of room.players){
         const z=Math.min(stage.endZ,p.pos.z+1.5)
         if(!movePlayer(room,p,{zone:p.zone,pos:{...p.pos,z},anim:'walk',yaw:p.yaw},300))throw Error('Movement rejected')
       }
-      go(a,{type:'rep'})
-      if(!room.coop||c.phase as string==='won')break
-      advance(120)
-      if(!room.coop||c.phase as string==='won')break
-      go(b,{type:'rep'})
-      advance(830)
+      const aa=plan(rule,0),bb=plan(rule,1)
+      // A relay uses one baton: the other athlete starts the next full series.
+      const stagger=c.contestId===3?aa.at(-1)!+125:mode==='beginner'?280:mode==='regular'?165:105
+      counts(aa,true);counts(bb,true)
+      const packets=[
+        ...aa.map(t=>({t,p:a})),
+        ...bb.map(t=>({t:t+stagger,p:b})),
+      ].sort((x,y)=>x.t-y.t)
+      let at=0
+      for(const packet of packets){
+        advance(packet.t-at);at=packet.t
+        if(!room.coop||c.phase as string==='won')break
+        const rep={type:'rep',startsAt:c.startsAt} as const
+        go(packet.p,rep)
+      }
+      // Full successes (not micros) start a small individual recovery interval.
+      advance(675 + Math.max(0,stagger+bb.at(-1)!-at))
+      if(c.contestId===3)advance(100)
     }
-    if(!room.coop||c.phase!=='won')throw Error('Incomplete co-op '+JSON.stringify(c))
+    if(!room.coop||c.phase!=='won')throw Error('Incomplete co-op '+JSON.stringify({zone:c.zone,kind:c.kind,contest:c.contestId,target:c.target,progress:c.progress,reps:c.reps,started:c.startsAt,now:room.now,energy:room.players.map(p=>p.energy),rates}))
     advance(c.kind==='earth'?8200:3400)
   }
   function upgrade(p:PlayerState,index:number){
@@ -200,7 +261,7 @@ export function simulate(mode:Profile,seed=2761,options:SimulationOptions={}) {
         const item=[...items].find(id=>room.players.every(p=>liftPower(p,id,w)>=LIFTABLES[id-1].required))
         if(item){
           for(const p of room.players)approach(p,'object',item)
-          for(const p of room.players)go(p,{type:'lift',objectId:item,active:true})
+          if(!soloObject(item))pair({type:'invite',objectId:item})
           items.delete(item)
           advance(tuning.menu)
         }
@@ -224,21 +285,64 @@ export function simulate(mode:Profile,seed=2761,options:SimulationOptions={}) {
       })
       const needs=input.some(({action},i)=>room.players[i].energy<preview(room.players[i],action.exerciseId,action.load,w).energy)
       if(needs)restTrip(room.players.filter(p=>p.energy<p.maxEnergy*.8))
-      const gap=tuning.gap
-      function trainWhenReady(p:PlayerState,i:number) {
-        const action=input[i].action,exerciseId=action.exerciseId
-        // Between the two clients' actions an event or temporary ability may expire.
-        while(action.load>1&&!preview(p,exerciseId,action.load,w).available) action.load=action.load===3?2:1
-        loadTotal+=action.load
-        if(p===b&&catchUp(b,a)>0){catchUpReps++;maxCatchUp=Math.max(maxCatchUp,catchUp(b,a))}
-        go(p,action)
+      const start=room.now
+      const clients=room.players.flatMap((p,i)=>{
+        if(i===1&&skip){skipped++;return []}
+        const action=input[i].action
+        return [{p,i,action,at:start+(i===0?0:tuning.gap),count:0,done:false,replans:0,wasTap:false,
+          scheduled:0,baseline:p.totals.exercises[action.exerciseId]??0}]
+      })
+      for(let attempts=0;clients.some(c=>!c.done);attempts++){
+        if(attempts>45)throw Error('Working set retry loop '+JSON.stringify(clients.map(c=>({id:c.action.exerciseId,done:c.done,at:c.at,count:c.count,last:c.p.lastRep,r:c.p.pressSet,e:c.p.energy}))))
+        const c=clients.filter(x=>!x.done).sort((a,b)=>a.at-b.at)[0]!
+        const {p,action}=c
+        advance(Math.max(0,c.at-room.now))
+        const basis=()=>preview(p,action.exerciseId,action.load,w)
+        if(!basis().available){
+          // A temporary ability can expire between opening the panel and
+          // clicking; release the old window and take an attainable plate.
+          if(p.pressSet)go(p,{type:'stop'},true)
+          do{if(action.load>1)action.load=action.load===3?2:1;else break}while(!basis().available)
+          replans++;c.replans++;c.count=0
+          if(!basis().available)throw Error('No base plate after loss of buff, exercise '+action.exerciseId)
+        }
+        if(c.count===0&&!p.pendingSync){
+          if(p.lastRep||p.totals.reps){
+            const ready=p.lastRep+basis().cooldown
+            if(room.now<ready){c.at=ready;continue}
+          }
+          const info=basis()
+          if(p.energy<info.energy){
+            recoverTo(p,()=>basis().energy)
+          }
+          if(p.energy<info.energy)throw Error('Rest failed for working weight '+info.weight)
+          const path=plan(info.pressRule,c.i)
+          counts(path)
+          c.scheduled=path.at(-1)!
+          c.wasTap=path.length>1
+          loadTotal+=action.load
+          if(p===b&&catchUp(b,a)>0){catchUpReps++;maxCatchUp=Math.max(maxCatchUp,catchUp(b,a))}
+        }
+        if(p.pendingSync?.exerciseId===action.exerciseId){c.done=true;continue}
+        const x=go(p,{...action,active:c.wasTap||action.active},true)
+        if(!x.ok){
+          if(++c.replans>4)throw Error(x.message)
+          replans++;c.at=room.now+375;c.count=0
+          continue
+        }
+        c.count++
+        if((p.totals.exercises[action.exerciseId]??0)>c.baseline||p.pendingSync?.exerciseId===action.exerciseId){
+          c.done=true;continue
+        }
+        // A fumbled burst gives no progress and starts a new public request
+        // next time. Input timing is based on raw physical taps, not a credit grant.
+        if(!p.pressSet){replans++;c.count=0}
+        const debounce=p.pressSet?.minGapMs??basis().pressRule?.minGapMs??105
+        c.at=room.now+Math.max(debounce+1,Math.round(1000/rates[c.i]))
       }
-      trainWhenReady(a,0)
-      advance(gap)
-      if(skip)skipped++
-      else trainWhenReady(b,1)
       if(!rounds&&!sets&&z.id===1)milestone('firstRep')
-      advance(tuning.cadence-gap)
+      const longest=Math.max(0,...clients.map(v=>v.scheduled))
+      advance(Math.max(0,Math.ceil(start+tuning.cadence+longest-room.now)))
       rounds++
     }
     advance(tuning.travel)
@@ -248,7 +352,7 @@ export function simulate(mode:Profile,seed=2761,options:SimulationOptions={}) {
           pair({type:'invite',objectId:id})
         }else{
           for(const p of room.players)approach(p,'object',id)
-          for(const p of room.players)go(p,{type:'lift',objectId:id,active:true})
+          if(!soloObject(id))pair({type:'invite',objectId:id})
           advance(tuning.menu)
         }
       }
@@ -290,7 +394,12 @@ export function simulate(mode:Profile,seed=2761,options:SimulationOptions={}) {
     for(const p of room.players)approach(p,'exercise',4)
     for(let i=0;i<60;i++){
       advance(1500)
-      for(const p of room.players)go(p,{type:'train',exerciseId:4,load:1,active:true})
+      for(const p of room.players){
+        const t=plan(preview(p,4,1,w).pressRule,p===a?0:1)
+        counts(t)
+        let at=0
+        for(const dt of t){advance(dt-at);at=dt;go(p,{type:'train',exerciseId:4,load:1,active:true})}
+      }
       if(i%20===0)for(const p of room.players)go(p,{type:'assist'})
     }
     for(const p of room.players) {
@@ -303,7 +412,7 @@ export function simulate(mode:Profile,seed=2761,options:SimulationOptions={}) {
   const reps=room.players.reduce((n,p)=>n+p.totals.reps,0)
   if(!w.won||w.completed.length!==12||!w.divineSync)throw Error('No victory')
   options.checkpoint?.('postgame',12,JSON.stringify(room))
-  return {profile:mode,seed,restStops,minutes:campaignMinutes,byZone,features,actions,reps,energyWaitSec:Math.round(energyWait/1000),
+  return {profile:mode,seed,rates,live:true,taps,plannedTaps,hardSets,teamSets,replans,hardActiveSec:Math.round(hardActiveMs/1000),restStops,minutes:campaignMinutes,byZone,features,actions,reps,energyWaitSec:Math.round(energyWait/1000),
     skipped,catchUpReps,maxCatchUp,splitReps,
     extraMinutes:Math.round((minutes()-campaignMinutes)*100)/100,
     peakGapSec:Math.round(longestGap/1000),friendshipAt,

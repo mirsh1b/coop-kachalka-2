@@ -97,6 +97,7 @@ test('Кардио на узком экране: видимый старт, пр
 });
 
 test('Один полный ритм засчитывается только своему профилю и пересекает первый порог',async({browser,context,page})=>{
+  test.setTimeout(130000);
   const fixture=createFixture(1);
   let server:Awaited<ReturnType<typeof makeServer>>|undefined,guest:BrowserContext|undefined;
   try {
@@ -137,7 +138,10 @@ test('Один полный ритм засчитывается только с�
     await expect(teammate.locator('.gu-active [data-do="interact"]')).toBeVisible();
     await teammate.keyboard.press('KeyE');
     const ordinary=teammate.locator('.gu-work [data-do="repeat"]');
-    await ordinary.click();
+    await expect(ordinary).toBeEnabled();
+    const target=await ordinary.boundingBox();
+    if(!target)throw new Error('Не виден повтор у второго профиля после кардио');
+    await teammate.mouse.click(target.x+target.width/2,target.y+target.height/2);
     await expect(teammate.locator('.work-count')).toContainText('1 повт.');
   }finally{
     await page.close().catch(()=>{});

@@ -7,8 +7,8 @@ export type DeepLift=Readonly<{
   magnification:number; distance:number; restY:number; riseScale:number;
 }>
 const orbits:Readonly<Record<number,DeepLift>>={
-  56:{magnification:5.25,distance:67.2,restY:17.4,riseScale:3.85},
-  60:{magnification:12.62,distance:163.45,restY:37.0,riseScale:7.18}
+  56:{magnification:6.10,distance:68.7,restY:18.6,riseScale:4.32},
+  60:{magnification:17.20,distance:144.50,restY:17.50,riseScale:8.20}
 }
 export const deepLift=(id:number):DeepLift|undefined=>orbits[id]
 

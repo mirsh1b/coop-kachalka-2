@@ -25,6 +25,8 @@ function paused(p:PlayerState) {
   p.ready=false
   p.pendingSync=null
   if(p.liftAttempt)p.liftAttempt=null
+  if(p.pressSet)p.pressSet=null
+  if(p.manualStreak)p.manualStreak=0
   p.pingMs=0
   p.anim='idle'
   p.pos.y=0
@@ -112,6 +114,10 @@ export function bindRooms(io:Server<ClientEvents,ServerEvents>,store:RoomStore, 
     if(player.restAssistUntil)player.restAssistUntil=0
     if(player.cardio)player.cardio=null
     if(player.liftAttempt)player.liftAttempt=null
+    if(player.pressSet)player.pressSet=null
+    if(player.manualStreak)player.manualStreak=0
+    player.pendingSync=null
+    if(room.coop?.taps)delete room.coop.taps[player.id]
     player.online=true
     if (room.started) player.ready=true
     addClock(room,now)
@@ -178,13 +184,15 @@ export function bindRooms(io:Server<ClientEvents,ServerEvents>,store:RoomStore, 
       }
       default:return fail(badInput)
     }
-    settlePair(data,before,cmd.op==='action'?cmd.action:undefined,id)
     data.slots[id].lastSeq=seq
     // Transient attempts do not fsync for each input. A credited interval or
     // lift is committed before ACK/publication; reconnect discards partial effort.
     const onlyEffort=cmd.op==='action' && !events.length && (
       (cmd.action.type==='strain' && !!player.liftAttempt)
-      || ((cmd.action.type==='cardioStart'||cmd.action.type==='cardioStep') && !!player.cardio))
+      || ((cmd.action.type==='cardioStart'||cmd.action.type==='cardioStep') && !!player.cardio)
+      || cmd.action.type==='train'||cmd.action.type==='lift'
+      || (cmd.action.type==='rep' && before.coop?.lastRep[id]===room.coop?.lastRep[id]))
+    settlePair(data,before,!onlyEffort&&cmd.op==='action'?cmd.action:undefined,id)
     if(onlyEffort)live.data=data
     else persist(live,data,now)
     publish(live,before,events)
